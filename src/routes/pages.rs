@@ -5,7 +5,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use sqlx::FromRow;
 
-use crate::auth::{NavContext, OptionalUser};
+use crate::auth::{AuthUser, NavContext, OptionalUser};
 use crate::models::{format_chapter_number, SeriesCatalogRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
 
@@ -151,7 +151,7 @@ pub async fn series_detail(
         "SELECT c.id, c.number, c.label, c.title, c.translator, c.created_at,
                 (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
                 EXISTS(SELECT 1 FROM reading_progress rp
-                       WHERE rp.chapter_id = c.id AND rp.user_id = ?) AS is_read
+                       WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
          FROM chapters c
          WHERE c.series_id = ? AND c.status = 'published'
          ORDER BY c.number DESC, c.id DESC",
@@ -249,8 +249,9 @@ pub async fn read_chapter(
     OptionalUser(user): OptionalUser,
     Path(chapter_id): Path<i64>,
 ) -> Response {
-    let row = sqlx::query_as::<_, (i64, f64, String, String, String, String)>(
-        "SELECT c.id, c.number, c.label, c.title, s.slug, s.title
+    let is_admin = user.as_ref().is_some_and(AuthUser::is_admin);
+    let row = sqlx::query_as::<_, (i64, f64, String, String, String, String, String)>(
+        "SELECT c.id, c.number, c.label, c.title, s.slug, s.title, c.status
          FROM chapters c
          JOIN series s ON s.id = c.series_id
          WHERE c.id = ?",
@@ -260,7 +261,10 @@ pub async fn read_chapter(
     .await;
 
     match row {
-        Ok(Some((id, number, label, ch_title, series_slug, series_title))) => {
+        Ok(Some((id, number, label, ch_title, series_slug, series_title, status))) => {
+            if status != "published" && !is_admin {
+                return (StatusCode::NOT_FOUND, "Глава не найдена").into_response();
+            }
             let chapter_label = if !label.trim().is_empty() {
                 label
             } else {
@@ -454,7 +458,7 @@ pub async fn updates(State(state): State<AppState>, OptionalUser(user): Optional
         "SELECT c.id AS chapter_id, c.number, c.label, c.title AS chapter_title, c.created_at,
                 s.slug AS series_slug, s.title AS series_title, s.cover_path,
                 EXISTS(SELECT 1 FROM reading_progress rp
-                       WHERE rp.chapter_id = c.id AND rp.user_id = ?) AS is_read
+                       WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
          FROM chapters c
          JOIN series s ON s.id = c.series_id
          WHERE c.status = 'published'

@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 
+use crate::auth::{AuthUser, OptionalUser};
 use crate::models::{
     ChapterRow, PageRow, ReaderChapterRef, ReaderChaptersIndex, ReaderManifest, ReaderPage,
     SeriesRow,
@@ -12,8 +13,10 @@ use crate::routes::AppState;
 /// GET /api/chapters/{id}/manifest.json
 pub async fn chapter_manifest(
     State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
     Path(chapter_id): Path<i64>,
 ) -> Response {
+    let is_admin = user.as_ref().is_some_and(AuthUser::is_admin);
     let chapter = match sqlx::query_as::<_, ChapterRow>(
         "SELECT c.id, c.series_id, c.number, c.label, c.title, c.translator, c.status, c.created_at,
                 0 AS page_count, '' AS first_page_path
@@ -34,6 +37,10 @@ pub async fn chapter_manifest(
                 .into_response()
         }
     };
+
+    if chapter.status != "published" && !is_admin {
+        return (StatusCode::NOT_FOUND, "Глава не найдена").into_response();
+    }
 
     let series = match sqlx::query_as::<_, SeriesRow>("SELECT * FROM series WHERE id = ?")
         .bind(chapter.series_id)

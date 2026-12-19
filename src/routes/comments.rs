@@ -232,6 +232,18 @@ pub async fn list_comments(
         }
     };
 
+    // Черновики доступны только администратору — комментарии к ним не отдаются.
+    let is_admin = user.as_ref().is_some_and(AuthUser::is_admin);
+    let ch_status: Option<String> = sqlx::query_scalar("SELECT status FROM chapters WHERE id = ?")
+        .bind(chapter_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    if ch_status.as_deref() != Some("published") && !is_admin {
+        return api_err(StatusCode::NOT_FOUND, "not_found", "Глава не найдена");
+    }
+
     let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
     let can_moderate = user.as_ref().map(AuthUser::can_moderate).unwrap_or(false);
 
@@ -379,12 +391,13 @@ pub async fn create_comment(
         Err(msg) => return api_err(StatusCode::BAD_REQUEST, "invalid_text", msg),
     };
 
-    let ch_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chapters WHERE id = ?")
+    let ch_status: Option<String> = sqlx::query_scalar("SELECT status FROM chapters WHERE id = ?")
         .bind(chapter_id)
-        .fetch_one(&state.pool)
+        .fetch_optional(&state.pool)
         .await
-        .unwrap_or(0);
-    if ch_exists == 0 {
+        .ok()
+        .flatten();
+    if ch_status.as_deref() != Some("published") && !user.is_admin() {
         return api_err(StatusCode::NOT_FOUND, "not_found", "Глава не найдена");
     }
 

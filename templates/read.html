@@ -64,7 +64,7 @@
               pages: pages || 0,
               finished: !!finished
             })
-          });
+          }).catch(function () {});
         } catch (e) {}
       }
 
@@ -85,6 +85,7 @@
           progressTimer = null;
         }
         if (d.id) {
+          initialChapterId = d.id;
           var nextPath = '/read/' + encodeURIComponent(d.id);
           if (location.pathname !== nextPath) {
             history.replaceState(null, '', nextPath);

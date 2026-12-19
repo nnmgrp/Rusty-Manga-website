@@ -253,7 +253,7 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 pub fn safe_next_path(raw: &str) -> &str {
     let trimmed = raw.trim();
-    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !trimmed.starts_with("/\\") {
         trimmed
     } else {
         "/"

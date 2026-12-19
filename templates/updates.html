@@ -29,7 +29,7 @@
               <span class="list-title">{{ item.series_title }}</span>
               <span class="list-meta">{{ item.display_label() }}{% if !item.chapter_title.is_empty() %} · {{ item.chapter_title }}{% endif %} · {{ item.short_date() }}</span>
             </a>
-            {% if !item.is_read %}
+            {% if nav.is_logged_in && !item.is_read %}
               <span class="unread-dot" title="Не прочитано"></span>
             {% endif %}
             <a href="{{ item.read_url() }}" class="btn-secondary list-action">Читать</a>
