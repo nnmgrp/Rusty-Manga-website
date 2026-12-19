@@ -131,6 +131,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/admin", get(routes::admin::admin_page))
         .route(
+            "/admin/series/{id}/edit",
+            get(routes::admin::edit_series_page).post(routes::admin::edit_series_submit),
+        )
+        .route(
+            "/admin/chapters/{id}/edit",
+            get(routes::admin::edit_chapter_page).post(routes::admin::edit_chapter_submit),
+        )
+        .route(
             "/admin/chapters/{id}/toggle-status",
             post(routes::admin::toggle_chapter_status),
         )
@@ -142,6 +150,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/admin/series/{id}/delete",
             post(routes::admin::delete_series),
         )
+        .route("/mod/reports", get(routes::moderation::reports_page))
+        .route(
+            "/mod/reports/{id}/resolve",
+            post(routes::moderation::resolve_report),
+        )
+        .route(
+            "/mod/reports/{id}/dismiss",
+            post(routes::moderation::dismiss_report),
+        )
+        .route(
+            "/mod/reports/{id}/hide",
+            post(routes::moderation::hide_reported_comment),
+        )
+        .route(
+            "/mod/reports/{id}/delete",
+            post(routes::moderation::delete_reported_comment),
+        )
+        .route("/mod/users", get(routes::moderation::users_page))
+        .route("/mod/users/{id}/mute", post(routes::moderation::mute_user))
+        .route(
+            "/mod/users/{id}/unmute",
+            post(routes::moderation::unmute_user),
+        )
+        .route("/mod/users/{id}/ban", post(routes::moderation::ban_user))
+        .route(
+            "/mod/users/{id}/unban",
+            post(routes::moderation::unban_user),
+        )
+        .route("/mod/log", get(routes::moderation::log_page))
         .merge(upload_routes)
         .merge(comments_routes)
         .nest_service("/static/mrv", ServeDir::new(&cfg.mrv_dist_dir))

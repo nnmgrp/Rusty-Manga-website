@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Редактирование главы — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/admin" class="icon-btn ghost">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <span>Админка</span>
+    </a>
+    <div class="topbar-title">Редактирование главы</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    <div class="admin-grid">
+      <section class="admin-card">
+        <h2>{{ chapter.display_label() }}{% if !chapter.title.is_empty() %} · {{ chapter.title }}{% endif %}</h2>
+        <p class="setting-desc">{{ series_title }} · id={{ chapter.id }} · {{ chapter.page_count }} стр. · <a href="/read/{{ chapter.id }}">открыть главу</a></p>
+        <form method="post" action="/admin/chapters/{{ chapter.id }}/edit" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <div class="field-row">
+            <label class="field">
+              <span>Номер главы *</span>
+              <input type="text" name="number" required value="{{ chapter.number }}" placeholder="1 или 12.5">
+            </label>
+            <label class="field">
+              <span>Статус</span>
+              <select name="status">
+                <option value="published" {% if chapter.status == "published" %}selected{% endif %}>Опубликовано</option>
+                <option value="draft" {% if chapter.status == "draft" %}selected{% endif %}>Черновик</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Название главы</span>
+            <input type="text" name="title" value="{{ chapter.title }}">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Подпись (опционально)</span>
+              <input type="text" name="label" value="{{ chapter.label }}" placeholder="Глава 1">
+            </label>
+            <label class="field">
+              <span>Переводчик</span>
+              <input type="text" name="translator" value="{{ chapter.translator }}">
+            </label>
+          </div>
+          <button type="submit" class="btn-primary">Сохранить</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}

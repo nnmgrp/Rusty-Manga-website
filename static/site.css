@@ -446,3 +446,46 @@ a { color: inherit; text-decoration: none; }
 
 .progress-bar { height: 5px; border-radius: 999px; background: var(--surface); overflow: hidden; margin-top: 2px; max-width: 320px; }
 .progress-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+
+/* Admin edit */
+.edit-cover { width: 120px; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--page-bg); border: 1px solid var(--border); margin-bottom: 12px; }
+.edit-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.admin-series-actions { display: flex; align-items: center; gap: 4px; }
+
+/* Moderation: reports */
+.report-list, .user-list { display: flex; flex-direction: column; gap: 14px; max-width: 860px; }
+.report-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow-sm); }
+.report-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.report-id { font-size: 13px; font-weight: 700; color: var(--text); }
+.report-meta { font-size: 12px; color: var(--faint); }
+.report-reason { font-size: 13.5px; color: var(--text); margin-bottom: 10px; }
+.report-reason.muted { color: var(--faint); }
+.report-comment { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; }
+.report-comment-author { font-size: 12.5px; font-weight: 600; color: var(--accent-strong); }
+.report-text { font-size: 13.5px; color: var(--text); margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.report-actions .btn-secondary { height: 32px; font-size: 12.5px; padding: 0 12px; }
+.report-actions .icon-btn { height: 32px; font-size: 12.5px; }
+.report-actions .text-btn { padding: 6px 9px; }
+
+/* Moderation: users */
+.user-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; flex-wrap: wrap; }
+.user-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.user-name { font-size: 14px; font-weight: 600; }
+.user-role { font-size: 12px; color: var(--muted); }
+.user-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mute-form { display: flex; align-items: center; gap: 6px; }
+.mute-days { width: 64px; height: 30px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 13px; }
+
+/* Moderation: log */
+.log-table { display: flex; flex-direction: column; max-width: 960px; }
+.log-row { display: grid; grid-template-columns: 150px 150px 140px 1fr; gap: 12px; align-items: baseline; padding: 9px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.log-row:hover { background: var(--surface); }
+.log-time { color: var(--faint); font-variant-numeric: tabular-nums; }
+.log-action { font-weight: 600; color: var(--text); }
+.log-actor { color: var(--accent-strong); }
+.log-target { color: var(--muted); }
+.log-details { color: var(--faint); }
+@media (max-width: 768px) {
+  .log-row { grid-template-columns: 1fr; gap: 2px; }
+}

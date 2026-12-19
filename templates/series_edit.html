@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Редактирование: {{ series.title }} — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/admin" class="icon-btn ghost">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <span>Админка</span>
+    </a>
+    <div class="topbar-title">Редактирование тайтла</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    <div class="admin-grid">
+      <section class="admin-card">
+        <h2>{{ series.title }}</h2>
+        <p class="setting-desc">Slug: <code>{{ series.slug }}</code> · <a href="/manga/{{ series.slug }}">открыть тайтл</a></p>
+        {% if !cover_url.is_empty() %}
+          <div class="edit-cover">
+            <img src="{{ cover_url }}" alt="">
+          </div>
+        {% endif %}
+        <form method="post" action="/admin/series/{{ series.id }}/edit" enctype="multipart/form-data" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <label class="field">
+            <span>Название *</span>
+            <input type="text" name="title" required value="{{ series.title }}">
+          </label>
+          <label class="field">
+            <span>Оригинальное / альт. названия</span>
+            <input type="text" name="alt_titles" value="{{ series.alt_titles }}">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Год</span>
+              <input type="number" name="year" min="1900" max="2100" value="{% if let Some(y) = series.year %}{{ y }}{% endif %}">
+            </label>
+            <label class="field">
+              <span>Страна</span>
+              <input type="text" name="country" value="{{ series.country }}">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Статус</span>
+              <select name="status">
+                <option value="ongoing" {% if series.status == "ongoing" %}selected{% endif %}>Онгоинг</option>
+                <option value="completed" {% if series.status == "completed" %}selected{% endif %}>Завершён</option>
+                <option value="hiatus" {% if series.status == "hiatus" %}selected{% endif %}>Пауза</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Формат</span>
+              <select name="format">
+                <option value="manga" {% if series.format == "manga" %}selected{% endif %}>Манга</option>
+                <option value="manhwa" {% if series.format == "manhwa" %}selected{% endif %}>Манхва</option>
+                <option value="comic" {% if series.format == "comic" %}selected{% endif %}>Комикс</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Направление чтения</span>
+              <select name="reading_direction">
+                <option value="">По формату (RTL для манги)</option>
+                <option value="rtl" {% if series.reading_direction == "rtl" %}selected{% endif %}>RTL · справа налево</option>
+                <option value="ltr" {% if series.reading_direction == "ltr" %}selected{% endif %}>LTR · слева направо</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Режим по умолчанию</span>
+              <select name="default_mode">
+                <option value="">По формату</option>
+                <option value="single" {% if series.default_mode == "single" %}selected{% endif %}>Одностраничный</option>
+                <option value="feed" {% if series.default_mode == "feed" %}selected{% endif %}>Лента</option>
+                <option value="double" {% if series.default_mode == "double" %}selected{% endif %}>Разворот</option>
+              </select>
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Возрастная метка</span>
+              <input type="text" name="age_rating" value="{{ series.age_rating }}">
+            </label>
+            <label class="field">
+              <span>Автор</span>
+              <input type="text" name="author" value="{{ series.author }}">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Художник</span>
+              <input type="text" name="artist" value="{{ series.artist }}">
+            </label>
+            <label class="field">
+              <span>Издательство</span>
+              <input type="text" name="publisher" value="{{ series.publisher }}">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Журнал</span>
+              <input type="text" name="magazine" value="{{ series.magazine }}">
+            </label>
+            <label class="field">
+              <span>Жанры (через запятую)</span>
+              <input type="text" name="genres" value="{{ genres_joined }}">
+            </label>
+          </div>
+          <label class="field">
+            <span>Описание</span>
+            <textarea name="description" rows="4">{{ series.description }}</textarea>
+          </label>
+          <label class="field">
+            <span>Замена обложки (jpg / png / webp / gif; пусто — оставить текущую)</span>
+            <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif">
+          </label>
+          <button type="submit" class="btn-primary">Сохранить</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}

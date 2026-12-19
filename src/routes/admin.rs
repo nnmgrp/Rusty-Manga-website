@@ -16,6 +16,16 @@ use crate::routes::{AppState, HtmlTemplate};
 pub struct AdminCsrfForm {
     #[serde(default)]
     pub _csrf: String,
+    #[serde(default)]
+    pub number: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub translator: String,
+    #[serde(default)]
+    pub status: String,
 }
 
 fn require_admin(user: &Option<AuthUser>) -> Result<&AuthUser, Response> {
@@ -480,6 +490,320 @@ pub async fn delete_series(
     Redirect::to("/admin?ok=deleted").into_response()
 }
 
+#[derive(Template)]
+#[template(path = "series_edit.html")]
+struct SeriesEditTemplate {
+    nav: NavContext,
+    series: SeriesRow,
+    genres_joined: String,
+    cover_url: String,
+    notice_ok: String,
+    notice_err: String,
+}
+
+pub async fn edit_series_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(series_id): Path<i64>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    let Some(series) = sqlx::query_as::<_, SeriesRow>("SELECT * FROM series WHERE id = ?")
+        .bind(series_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten()
+    else {
+        return (StatusCode::NOT_FOUND, "Тайтл не найден").into_response();
+    };
+    let genres_joined = series.genres().join(", ");
+    let cover_url = series.cover_url();
+    HtmlTemplate(SeriesEditTemplate {
+        nav: NavContext::new("admin", Some(&admin)),
+        series,
+        genres_joined,
+        cover_url,
+        notice_ok: String::new(),
+        notice_err: String::new(),
+    })
+    .into_response()
+}
+
+pub async fn edit_series_submit(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(series_id): Path<i64>,
+    mut multipart: Multipart,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    let back = format!("/admin/series/{series_id}/edit");
+    let Some(series) = sqlx::query_as::<_, SeriesRow>("SELECT * FROM series WHERE id = ?")
+        .bind(series_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten()
+    else {
+        return (StatusCode::NOT_FOUND, "Тайтл не найден").into_response();
+    };
+
+    let mut csrf_token = String::new();
+    let mut title = String::new();
+    let mut alt_titles = String::new();
+    let mut description = String::new();
+    let mut year_str = String::new();
+    let mut country = series.country.clone();
+    let mut status = series.status.clone();
+    let mut format = series.format.clone();
+    let mut reading_direction = String::new();
+    let mut default_mode = String::new();
+    let mut age_rating = String::new();
+    let mut author = String::new();
+    let mut artist = String::new();
+    let mut publisher = String::new();
+    let mut magazine = String::new();
+    let mut genres_raw = String::new();
+    let mut cover_file: Option<RawUploadFile> = None;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "cover" {
+            let filename = field.file_name().unwrap_or("").to_string();
+            if let Ok(bytes) = field.bytes().await {
+                if !bytes.is_empty() && !filename.is_empty() {
+                    cover_file = Some(RawUploadFile {
+                        name: filename,
+                        bytes: bytes.to_vec(),
+                    });
+                }
+            }
+            continue;
+        }
+        let val = field.text().await.unwrap_or_default();
+        match name.as_str() {
+            "title" => title = val.trim().to_string(),
+            "alt_titles" => alt_titles = val.trim().to_string(),
+            "description" => description = val.trim().to_string(),
+            "year" => year_str = val.trim().to_string(),
+            "country" if !val.trim().is_empty() => country = val.trim().to_string(),
+            "status" => status = val.trim().to_string(),
+            "format" => format = val.trim().to_string(),
+            "reading_direction" => reading_direction = val.trim().to_string(),
+            "default_mode" => default_mode = val.trim().to_string(),
+            "age_rating" => age_rating = val.trim().to_string(),
+            "author" => author = val.trim().to_string(),
+            "artist" => artist = val.trim().to_string(),
+            "publisher" => publisher = val.trim().to_string(),
+            "magazine" => magazine = val.trim().to_string(),
+            "genres" => genres_raw = val,
+            "_csrf" => csrf_token = val.trim().to_string(),
+            _ => {}
+        }
+    }
+
+    if !verify_csrf_token(&admin, &csrf_token) {
+        return forbidden_csrf();
+    }
+    if title.is_empty() {
+        return redirect_err_to(&back, "Укажите название тайтла");
+    }
+
+    let clean_status = match status.as_str() {
+        "completed" | "hiatus" => status,
+        _ => "ongoing".to_string(),
+    };
+    let clean_format = match format.as_str() {
+        "manhwa" | "comic" => format,
+        _ => "manga".to_string(),
+    };
+    let clean_dir = match reading_direction.as_str() {
+        "ltr" => "ltr",
+        "rtl" => "rtl",
+        _ => {
+            if clean_format == "manga" {
+                "rtl"
+            } else {
+                "ltr"
+            }
+        }
+    };
+    let clean_mode = match default_mode.as_str() {
+        "single" | "feed" | "double" => default_mode.as_str(),
+        _ => {
+            if clean_format == "manhwa" {
+                "feed"
+            } else {
+                "single"
+            }
+        }
+    };
+    let year: Option<i64> = year_str.parse().ok();
+    let genres: Vec<String> = genres_raw
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
+
+    let mut cover_path = series.cover_path.clone();
+    if let Some(f) = cover_file {
+        match media::save_series_cover(&state.media_dir, &series.slug, &f.name, &f.bytes) {
+            Ok(rel) => {
+                let old_cover = cover_path.clone();
+                cover_path = rel;
+                if !old_cover.is_empty() {
+                    let _ = fs::remove_file(state.media_dir.join(&old_cover));
+                }
+            }
+            Err(err) => return redirect_err_to(&back, &err),
+        }
+    }
+
+    let finished = clean_status == "completed";
+    let res = sqlx::query(
+        "UPDATE series
+         SET title = ?, alt_titles = ?, description = ?, year = ?, country = ?,
+             status = ?, format = ?, reading_direction = ?, default_mode = ?,
+             age_rating = ?, author = ?, artist = ?, publisher = ?, magazine = ?,
+             genres_json = ?, cover_path = ?, finished = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?",
+    )
+    .bind(&title)
+    .bind(&alt_titles)
+    .bind(&description)
+    .bind(year)
+    .bind(&country)
+    .bind(&clean_status)
+    .bind(&clean_format)
+    .bind(clean_dir)
+    .bind(clean_mode)
+    .bind(&age_rating)
+    .bind(&author)
+    .bind(&artist)
+    .bind(&publisher)
+    .bind(&magazine)
+    .bind(&genres_json)
+    .bind(&cover_path)
+    .bind(finished)
+    .bind(series_id)
+    .execute(&state.pool)
+    .await;
+
+    match res {
+        Ok(_) => Redirect::to(&format!("{back}?ok=saved")).into_response(),
+        Err(err) => redirect_err_to(&back, &format!("Ошибка сохранения тайтла: {err}")),
+    }
+}
+
+#[derive(Template)]
+#[template(path = "chapter_edit.html")]
+struct ChapterEditTemplate {
+    nav: NavContext,
+    chapter: ChapterRow,
+    series_title: String,
+    notice_ok: String,
+    notice_err: String,
+}
+
+pub async fn edit_chapter_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(chapter_id): Path<i64>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    let Some(chapter) = fetch_chapter_view(&state, chapter_id).await else {
+        return (StatusCode::NOT_FOUND, "Глава не найдена").into_response();
+    };
+    let series_title: Option<String> = sqlx::query_scalar("SELECT title FROM series WHERE id = ?")
+        .bind(chapter.series_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    HtmlTemplate(ChapterEditTemplate {
+        nav: NavContext::new("admin", Some(&admin)),
+        chapter,
+        series_title: series_title.unwrap_or_default(),
+        notice_ok: String::new(),
+        notice_err: String::new(),
+    })
+    .into_response()
+}
+
+pub async fn edit_chapter_submit(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(chapter_id): Path<i64>,
+    Form(form): Form<AdminCsrfForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let back = format!("/admin/chapters/{chapter_id}/edit");
+    let Some(chapter) = fetch_chapter_view(&state, chapter_id).await else {
+        return (StatusCode::NOT_FOUND, "Глава не найдена").into_response();
+    };
+    let number = form
+        .number
+        .trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .unwrap_or(chapter.number);
+    let status = match form.status.trim() {
+        "published" => "published",
+        "draft" => "draft",
+        _ => "published",
+    };
+    let res = sqlx::query(
+        "UPDATE chapters
+         SET number = ?, label = ?, title = ?, translator = ?, status = ?,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?",
+    )
+    .bind(number)
+    .bind(form.label.trim())
+    .bind(form.title.trim())
+    .bind(form.translator.trim())
+    .bind(status)
+    .bind(chapter_id)
+    .execute(&state.pool)
+    .await;
+
+    match res {
+        Ok(_) => Redirect::to(&format!("{back}?ok=saved")).into_response(),
+        Err(err) => redirect_err_to(&back, &format!("Ошибка сохранения главы: {err}")),
+    }
+}
+
+async fn fetch_chapter_view(state: &AppState, chapter_id: i64) -> Option<ChapterRow> {
+    sqlx::query_as::<_, ChapterRow>(
+        "SELECT c.id, c.series_id, c.number, c.label, c.title, c.translator, c.status, c.created_at,
+                (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
+                '' AS first_page_path
+         FROM chapters c
+         WHERE c.id = ?",
+    )
+    .bind(chapter_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
 async fn unique_slug(pool: &sqlx::SqlitePool, base: &str) -> String {
     let mut candidate = base.to_string();
     let mut suffix = 2u32;
@@ -498,6 +822,10 @@ async fn unique_slug(pool: &sqlx::SqlitePool, base: &str) -> String {
 }
 
 fn redirect_err(msg: &str) -> Response {
+    redirect_err_to("/admin", msg)
+}
+
+fn redirect_err_to(back: &str, msg: &str) -> Response {
     let mut encoded = String::with_capacity(msg.len() * 2);
     for b in msg.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -506,5 +834,5 @@ fn redirect_err(msg: &str) -> Response {
             encoded.push_str(&format!("%{b:02X}"));
         }
     }
-    Redirect::to(&format!("/admin?err={encoded}")).into_response()
+    Redirect::to(&format!("{back}?err={encoded}")).into_response()
 }

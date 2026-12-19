@@ -53,6 +53,7 @@ pub struct NavContext {
     pub username: String,
     pub role_label: &'static str,
     pub is_admin: bool,
+    pub is_moderator: bool,
     pub csrf_token: String,
 }
 
@@ -65,6 +66,7 @@ impl NavContext {
                 username: u.username.clone(),
                 role_label: u.role_label(),
                 is_admin: u.is_admin(),
+                is_moderator: u.can_moderate(),
                 csrf_token: u.csrf_token.clone(),
             },
             None => Self {
@@ -73,6 +75,7 @@ impl NavContext {
                 username: String::new(),
                 role_label: "",
                 is_admin: false,
+                is_moderator: false,
                 csrf_token: String::new(),
             },
         }

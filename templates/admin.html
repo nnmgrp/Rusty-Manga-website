@@ -159,16 +159,19 @@
         <div class="admin-list">
           {% for s in series %}
             <div class="admin-series-block">
-              <div class="admin-series-head">
-                <div>
-                  <a href="/manga/{{ s.slug }}" class="chapter-name">{{ s.title }}</a>
-                  <span class="chapter-meta"> · /manga/{{ s.slug }} · {{ s.format_label }} · {{ s.reading_direction }}</span>
+<div class="admin-series-head">
+                  <div>
+                    <a href="/manga/{{ s.slug }}" class="chapter-name">{{ s.title }}</a>
+                    <span class="chapter-meta"> · /manga/{{ s.slug }} · {{ s.format_label }} · {{ s.reading_direction }}</span>
+                  </div>
+                  <div class="admin-series-actions">
+                    <a href="/admin/series/{{ s.id }}/edit" class="text-btn">Редактировать</a>
+                    <form method="post" action="/admin/series/{{ s.id }}/delete" onsubmit="return confirm('Удалить тайтл и все его главы?')">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="text-btn danger">Удалить тайтл</button>
+                    </form>
+                  </div>
                 </div>
-                <form method="post" action="/admin/series/{{ s.id }}/delete" onsubmit="return confirm('Удалить тайтл и все его главы?')">
-                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                  <button type="submit" class="text-btn danger">Удалить тайтл</button>
-                </form>
-              </div>
               {% if s.chapters.is_empty() %}
                 <div class="chapter-meta" style="padding:6px 0">Глав нет</div>
               {% else %}
@@ -182,6 +185,7 @@
                         </span>
                         <span class="chapter-meta">id={{ ch.id }} · {{ ch.page_count }} стр.</span>
                       </a>
+                      <a href="/admin/chapters/{{ ch.id }}/edit" class="text-btn">Редактировать</a>
                       <form method="post" action="/admin/chapters/{{ ch.id }}/toggle-status">
                         <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
                         <button type="submit" class="text-btn">

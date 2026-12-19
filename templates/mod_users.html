@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Модерация · пользователи — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Модерация · пользователи</div>
+    <div class="topbar-actions">
+      <a href="/mod/reports" class="icon-btn ghost">Жалобы</a>
+      <a href="/mod/log" class="icon-btn ghost">Журнал</a>
+    </div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if items.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Пользователей пока нет</div>
+      </div>
+    {% else %}
+      <div class="user-list">
+        {% for u in items %}
+          <div class="user-row">
+            <div class="user-main">
+              <span class="user-name">{{ u.username }}</span>
+              <span class="user-role">{{ u.role_label() }}</span>
+              {% if u.banned_at.is_some() %}
+                <span class="draft-badge">Забанен</span>
+              {% endif %}
+              {% if u.muted_until.is_some() %}
+                <span class="draft-badge" title="До {{ u.muted_label() }}">Мут до {{ u.muted_label() }}</span>
+              {% endif %}
+            </div>
+            <div class="user-actions">
+              <form method="post" action="/mod/users/{{ u.id }}/mute" class="mute-form">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <input type="number" name="days" min="1" max="3650" class="mute-days" placeholder="дни" title="Мут на N дней">
+                <button type="submit" class="text-btn">Мут</button>
+              </form>
+              <form method="post" action="/mod/users/{{ u.id }}/unmute">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <button type="submit" class="text-btn">Снять мут</button>
+              </form>
+              {% if u.banned_at.is_some() %}
+                <form method="post" action="/mod/users/{{ u.id }}/unban">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn">Разбанить</button>
+                </form>
+              {% else %}
+                <form method="post" action="/mod/users/{{ u.id }}/ban" onsubmit="return confirm('Забанить пользователя {{ u.username }}? Все его сессии будут завершены.')">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Забанить</button>
+                </form>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

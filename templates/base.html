@@ -51,6 +51,13 @@
           <span class="nav-label">История</span>
           <span class="nav-tooltip" role="tooltip">История</span>
         </a>
+        {% if nav.is_moderator %}
+        <a href="/mod/reports" class="nav-item {% if nav.active == "mod" %}active{% endif %}">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span class="nav-label">Модерация</span>
+          <span class="nav-tooltip" role="tooltip">Модерация</span>
+        </a>
+        {% endif %}
         {% if nav.is_admin %}
         <a href="/admin" class="nav-item {% if nav.active == "admin" %}active{% endif %}">
           <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -120,6 +127,12 @@
         <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
         <span>История</span>
       </a>
+      {% if nav.is_moderator %}
+      <a href="/mod/reports" class="mob-btn {% if nav.active == "mod" %}active{% endif %}">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Модерация</span>
+      </a>
+      {% endif %}
       {% if nav.is_admin %}
       <a href="/admin" class="mob-btn {% if nav.active == "admin" %}active{% endif %}">
         <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
