@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Обновления — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Последние обновления</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if items.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Обновлений пока нет</div>
+        <div>Как только появятся новые опубликованные главы, они появятся здесь.</div>
+      </div>
+    {% else %}
+      <div class="list">
+        {% for item in items %}
+          <div class="list-row">
+            <a href="/manga/{{ item.series_slug }}" class="mini-cover" aria-hidden="true" tabindex="-1">
+              {% if !item.cover_url().is_empty() %}
+                <img src="{{ item.cover_url() }}" alt="" loading="lazy" decoding="async">
+              {% else %}
+                <span class="mini-cover-fallback">?</span>
+              {% endif %}
+            </a>
+            <a href="{{ item.read_url() }}" class="list-main">
+              <span class="list-title">{{ item.series_title }}</span>
+              <span class="list-meta">{{ item.display_label() }}{% if !item.chapter_title.is_empty() %} · {{ item.chapter_title }}{% endif %} · {{ item.short_date() }}</span>
+            </a>
+            {% if !item.is_read %}
+              <span class="unread-dot" title="Не прочитано"></span>
+            {% endif %}
+            <a href="{{ item.read_url() }}" class="btn-secondary list-action">Читать</a>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

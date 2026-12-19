@@ -4,11 +4,35 @@ use askama::Template;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
+use axum::Form;
 use serde::Deserialize;
 
+use crate::auth::{verify_csrf_token, AuthUser, NavContext, OptionalUser};
 use crate::media::{self, RawUploadFile};
 use crate::models::{ChapterRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
+
+#[derive(Deserialize)]
+pub struct AdminCsrfForm {
+    #[serde(default)]
+    pub _csrf: String,
+}
+
+fn require_admin(user: &Option<AuthUser>) -> Result<&AuthUser, Response> {
+    match user.as_ref() {
+        None => Err(Redirect::to("/login?next=/admin").into_response()),
+        Some(u) if u.is_admin() => Ok(u),
+        Some(_) => Err((StatusCode::FORBIDDEN, "Доступ только для администратора").into_response()),
+    }
+}
+
+fn forbidden_csrf() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        "Неверный CSRF-токен — обновите страницу",
+    )
+        .into_response()
+}
 
 #[derive(Deserialize, Default)]
 pub struct AdminQuery {
@@ -42,13 +66,21 @@ pub struct AdminSeriesView {
 #[derive(Template)]
 #[template(path = "admin.html")]
 struct AdminTemplate {
-    active_nav: &'static str,
+    nav: NavContext,
     notice_ok: String,
     notice_err: String,
     series: Vec<AdminSeriesView>,
 }
 
-pub async fn admin_page(State(state): State<AppState>, Query(q): Query<AdminQuery>) -> Response {
+pub async fn admin_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Query(q): Query<AdminQuery>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
     let series_rows =
         sqlx::query_as::<_, SeriesRow>("SELECT * FROM series ORDER BY updated_at DESC, id DESC")
             .fetch_all(&state.pool)
@@ -101,7 +133,7 @@ pub async fn admin_page(State(state): State<AppState>, Query(q): Query<AdminQuer
     };
 
     HtmlTemplate(AdminTemplate {
-        active_nav: "admin",
+        nav: NavContext::new("admin", Some(&admin)),
         notice_ok,
         notice_err: q.err,
         series: series_views,
@@ -109,7 +141,16 @@ pub async fn admin_page(State(state): State<AppState>, Query(q): Query<AdminQuer
     .into_response()
 }
 
-pub async fn create_series(State(state): State<AppState>, mut multipart: Multipart) -> Response {
+pub async fn create_series(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    mut multipart: Multipart,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    let mut csrf_token = String::new();
     let mut title = String::new();
     let mut slug_input = String::new();
     let mut alt_titles = String::new();
@@ -154,8 +195,13 @@ pub async fn create_series(State(state): State<AppState>, mut multipart: Multipa
             "age_rating" => age_rating = val.trim().to_string(),
             "author" => author = val.trim().to_string(),
             "genres" => genres_raw = val,
+            "_csrf" => csrf_token = val.trim().to_string(),
             _ => {}
         }
+    }
+
+    if !verify_csrf_token(&admin, &csrf_token) {
+        return forbidden_csrf();
     }
 
     if title.is_empty() {
@@ -245,7 +291,16 @@ pub async fn create_series(State(state): State<AppState>, mut multipart: Multipa
     }
 }
 
-pub async fn upload_chapter(State(state): State<AppState>, mut multipart: Multipart) -> Response {
+pub async fn upload_chapter(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    mut multipart: Multipart,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    let mut csrf_token = String::new();
     let mut series_id_str = String::new();
     let mut number_str = String::new();
     let mut label = String::new();
@@ -282,8 +337,13 @@ pub async fn upload_chapter(State(state): State<AppState>, mut multipart: Multip
             "title" => title = field.text().await.unwrap_or_default(),
             "translator" => translator = field.text().await.unwrap_or_default(),
             "status" => status = field.text().await.unwrap_or_default(),
+            "_csrf" => csrf_token = field.text().await.unwrap_or_default().trim().to_string(),
             _ => {}
         }
+    }
+
+    if !verify_csrf_token(&admin, &csrf_token) {
+        return forbidden_csrf();
     }
 
     let Ok(series_id) = series_id_str.trim().parse::<i64>() else {
@@ -325,8 +385,17 @@ pub async fn upload_chapter(State(state): State<AppState>, mut multipart: Multip
 
 pub async fn toggle_chapter_status(
     State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
     Path(chapter_id): Path<i64>,
+    Form(form): Form<AdminCsrfForm>,
 ) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(admin, &form._csrf) {
+        return forbidden_csrf();
+    }
     let res = sqlx::query(
         "UPDATE chapters
          SET status = CASE WHEN status = 'published' THEN 'draft' ELSE 'published' END,
@@ -345,8 +414,17 @@ pub async fn toggle_chapter_status(
 
 pub async fn delete_chapter(
     State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
     Path(chapter_id): Path<i64>,
+    Form(form): Form<AdminCsrfForm>,
 ) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(admin, &form._csrf) {
+        return forbidden_csrf();
+    }
     let series_id: Option<i64> = sqlx::query_scalar("SELECT series_id FROM chapters WHERE id = ?")
         .bind(chapter_id)
         .fetch_optional(&state.pool)
@@ -369,7 +447,19 @@ pub async fn delete_chapter(
     Redirect::to("/admin?ok=deleted").into_response()
 }
 
-pub async fn delete_series(State(state): State<AppState>, Path(series_id): Path<i64>) -> Response {
+pub async fn delete_series(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(series_id): Path<i64>,
+    Form(form): Form<AdminCsrfForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(admin, &form._csrf) {
+        return forbidden_csrf();
+    }
     let cover: Option<String> = sqlx::query_scalar("SELECT cover_path FROM series WHERE id = ?")
         .bind(series_id)
         .fetch_optional(&state.pool)

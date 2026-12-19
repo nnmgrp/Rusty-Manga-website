@@ -1,10 +1,12 @@
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
+use sqlx::FromRow;
 
-use crate::models::{ChapterRow, SeriesCatalogRow, SeriesRow};
+use crate::auth::{NavContext, OptionalUser};
+use crate::models::{format_chapter_number, SeriesCatalogRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
 
 #[derive(Deserialize, Default)]
@@ -20,14 +22,18 @@ pub struct CatalogQuery {
 #[derive(Template)]
 #[template(path = "catalog.html")]
 struct CatalogTemplate {
-    active_nav: &'static str,
+    nav: NavContext,
     q: String,
     format: String,
     status: String,
     series: Vec<SeriesCatalogRow>,
 }
 
-pub async fn catalog(State(state): State<AppState>, Query(query): Query<CatalogQuery>) -> Response {
+pub async fn catalog(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Query(query): Query<CatalogQuery>,
+) -> Response {
     let pattern = format!("%{}%", query.q.trim());
     let rows = sqlx::query_as::<_, SeriesCatalogRow>(
         "SELECT s.id, s.slug, s.title, s.year, s.status, s.format, s.cover_path,
@@ -52,7 +58,7 @@ pub async fn catalog(State(state): State<AppState>, Query(query): Query<CatalogQ
 
     match rows {
         Ok(series) => HtmlTemplate(CatalogTemplate {
-            active_nav: "catalog",
+            nav: NavContext::new("catalog", user.as_ref()),
             q: query.q,
             format: query.format,
             status: query.status,
@@ -67,6 +73,32 @@ pub async fn catalog(State(state): State<AppState>, Query(query): Query<CatalogQ
     }
 }
 
+#[derive(FromRow)]
+struct DetailChapterDb {
+    id: i64,
+    number: f64,
+    label: String,
+    title: String,
+    translator: String,
+    created_at: String,
+    page_count: i64,
+    is_read: bool,
+}
+
+impl DetailChapterDb {
+    fn display_label(&self) -> String {
+        if !self.label.trim().is_empty() {
+            self.label.trim().to_string()
+        } else {
+            format!("Глава {}", format_chapter_number(self.number))
+        }
+    }
+
+    fn short_date(&self) -> &str {
+        self.created_at.get(..10).unwrap_or(&self.created_at)
+    }
+}
+
 pub struct DetailChapterView {
     pub id: i64,
     pub label: String,
@@ -74,23 +106,30 @@ pub struct DetailChapterView {
     pub translator: String,
     pub date: String,
     pub page_count: i64,
+    pub is_read: bool,
 }
 
 #[derive(Template)]
 #[template(path = "detail.html")]
 struct DetailTemplate {
-    active_nav: &'static str,
+    nav: NavContext,
     series: SeriesRow,
     cover_url: String,
     status_label: &'static str,
     format_label: &'static str,
     genres: Vec<String>,
     chapters: Vec<DetailChapterView>,
-    first_chapter_id: Option<i64>,
-    first_chapter_label: String,
+    primary_chapter_id: Option<i64>,
+    primary_chapter_cta: String,
+    lib_status: String,
+    user_rating: i64,
 }
 
-pub async fn series_detail(State(state): State<AppState>, Path(slug): Path<String>) -> Response {
+pub async fn series_detail(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(slug): Path<String>,
+) -> Response {
     let series = match sqlx::query_as::<_, SeriesRow>("SELECT * FROM series WHERE slug = ?")
         .bind(&slug)
         .fetch_optional(&state.pool)
@@ -107,23 +146,40 @@ pub async fn series_detail(State(state): State<AppState>, Path(slug): Path<Strin
         }
     };
 
-    let chapters_raw = sqlx::query_as::<_, ChapterRow>(
-        "SELECT c.id, c.series_id, c.number, c.label, c.title, c.translator, c.status, c.created_at,
+    let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
+    let chapters_raw = sqlx::query_as::<_, DetailChapterDb>(
+        "SELECT c.id, c.number, c.label, c.title, c.translator, c.created_at,
                 (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
-                COALESCE((SELECT p.file_path FROM chapter_pages p
-                          WHERE p.chapter_id = c.id ORDER BY p.page_index ASC LIMIT 1), '') AS first_page_path
+                EXISTS(SELECT 1 FROM reading_progress rp
+                       WHERE rp.chapter_id = c.id AND rp.user_id = ?) AS is_read
          FROM chapters c
          WHERE c.series_id = ? AND c.status = 'published'
          ORDER BY c.number DESC, c.id DESC",
     )
+    .bind(viewer_id)
     .bind(series.id)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
 
-    let first_ch = chapters_raw.last();
-    let first_chapter_id = first_ch.map(|c| c.id);
-    let first_chapter_label = first_ch.map(|c| c.display_label()).unwrap_or_default();
+    let total = chapters_raw.len();
+    let read_count = chapters_raw.iter().filter(|c| c.is_read).count();
+    let primary_index = if read_count > 0 && read_count < total {
+        // Продолжаем с первой непрочитанной главы по возрастанию номера.
+        chapters_raw.iter().rposition(|c| !c.is_read)
+    } else {
+        // Иначе предлагаем начать с первой главы (последняя в списке по убыванию).
+        total.checked_sub(1)
+    };
+
+    let primary_chapter_id = primary_index.map(|i| chapters_raw[i].id);
+    let primary_chapter_cta = match primary_index.map(|i| &chapters_raw[i]) {
+        Some(ch) if read_count > 0 && read_count < total => {
+            format!("Продолжить · {}", ch.display_label())
+        }
+        Some(ch) => format!("Читать · {}", ch.display_label()),
+        None => String::new(),
+    };
 
     let chapters = chapters_raw
         .into_iter()
@@ -134,24 +190,43 @@ pub async fn series_detail(State(state): State<AppState>, Path(slug): Path<Strin
             translator: c.translator.clone(),
             date: c.short_date().to_string(),
             page_count: c.page_count,
+            is_read: c.is_read,
         })
         .collect();
+
+    let (lib_status, user_rating) = match user.as_ref() {
+        Some(u) => sqlx::query_as::<_, (String, Option<i64>)>(
+            "SELECT status, rating FROM library_entries WHERE user_id = ? AND series_id = ?",
+        )
+        .bind(u.id)
+        .bind(series.id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|(s, r)| (s, r.unwrap_or(0)))
+        .unwrap_or_else(|| (String::new(), 0)),
+        None => (String::new(), 0),
+    };
 
     let cover_url = series.cover_url();
     let status_label = series.status_label();
     let format_label = series.format_label();
     let genres = series.genres();
+    let nav = NavContext::new("catalog", user.as_ref());
 
     HtmlTemplate(DetailTemplate {
-        active_nav: "catalog",
+        nav,
         series,
         cover_url,
         status_label,
         format_label,
         genres,
         chapters,
-        first_chapter_id,
-        first_chapter_label,
+        primary_chapter_id,
+        primary_chapter_cta,
+        lib_status,
+        user_rating,
     })
     .into_response()
 }
@@ -164,9 +239,16 @@ struct ReadTemplate {
     chapter_title: String,
     series_slug: String,
     series_title: String,
+    is_logged_in: bool,
+    user_id: i64,
+    csrf_token: String,
 }
 
-pub async fn read_chapter(State(state): State<AppState>, Path(chapter_id): Path<i64>) -> Response {
+pub async fn read_chapter(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(chapter_id): Path<i64>,
+) -> Response {
     let row = sqlx::query_as::<_, (i64, f64, String, String, String, String)>(
         "SELECT c.id, c.number, c.label, c.title, s.slug, s.title
          FROM chapters c
@@ -182,14 +264,23 @@ pub async fn read_chapter(State(state): State<AppState>, Path(chapter_id): Path<
             let chapter_label = if !label.trim().is_empty() {
                 label
             } else {
-                format!("Глава {}", crate::models::format_chapter_number(number))
+                format!("Глава {}", format_chapter_number(number))
             };
+            let is_logged_in = user.is_some();
+            let user_id = user.as_ref().map(|u| u.id).unwrap_or(0);
+            let csrf_token = user
+                .as_ref()
+                .map(|u| u.csrf_token.clone())
+                .unwrap_or_default();
             HtmlTemplate(ReadTemplate {
                 chapter_id: id,
                 chapter_label,
                 chapter_title: ch_title,
                 series_slug,
                 series_title,
+                is_logged_in,
+                user_id,
+                csrf_token,
             })
             .into_response()
         }
@@ -197,6 +288,290 @@ pub async fn read_chapter(State(state): State<AppState>, Path(chapter_id): Path<
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Ошибка БД: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+/* ---------- Библиотека пользователя ---------- */
+
+#[derive(Deserialize, Default)]
+pub struct LibraryQuery {
+    #[serde(default)]
+    pub tab: String,
+}
+
+#[derive(Debug, FromRow)]
+pub struct LibraryCardRow {
+    pub slug: String,
+    pub title: String,
+    pub cover_path: String,
+    pub lib_status: String,
+    pub total_chapters: i64,
+    pub read_chapters: i64,
+}
+
+impl LibraryCardRow {
+    pub fn cover_url(&self) -> String {
+        if self.cover_path.is_empty() {
+            String::new()
+        } else {
+            format!("/media/{}", self.cover_path.trim_start_matches('/'))
+        }
+    }
+
+    pub fn unread(&self) -> i64 {
+        (self.total_chapters - self.read_chapters).max(0)
+    }
+
+    pub fn initial(&self) -> String {
+        self.title
+            .trim()
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().collect())
+            .unwrap_or_else(|| "?".to_string())
+    }
+
+    pub fn status_label(&self) -> &'static str {
+        match self.lib_status.as_str() {
+            "reading" => "Читаю",
+            "planned" => "В планах",
+            "completed" => "Прочитано",
+            _ => "",
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "library.html")]
+struct LibraryTemplate {
+    nav: NavContext,
+    tab: &'static str,
+    items: Vec<LibraryCardRow>,
+}
+
+pub async fn library(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Query(q): Query<LibraryQuery>,
+) -> Response {
+    let Some(user) = user.as_ref() else {
+        return Redirect::to("/login?next=/library").into_response();
+    };
+    let tab = match q.tab.trim() {
+        "reading" => "reading",
+        "planned" => "planned",
+        "completed" => "completed",
+        _ => "all",
+    };
+
+    let rows = sqlx::query_as::<_, LibraryCardRow>(
+        "SELECT s.slug, s.title, s.cover_path, le.status AS lib_status,
+                (SELECT COUNT(*) FROM chapters c
+                 WHERE c.series_id = s.id AND c.status = 'published') AS total_chapters,
+                (SELECT COUNT(*) FROM chapters c
+                 JOIN reading_progress rp ON rp.chapter_id = c.id AND rp.user_id = ?
+                 WHERE c.series_id = s.id AND c.status = 'published' AND rp.is_read = 1) AS read_chapters
+         FROM library_entries le
+         JOIN series s ON s.id = le.series_id
+         WHERE le.user_id = ? AND (? = 'all' OR le.status = ?)
+         ORDER BY le.updated_at DESC, s.id DESC",
+    )
+    .bind(user.id)
+    .bind(user.id)
+    .bind(tab)
+    .bind(tab)
+    .fetch_all(&state.pool)
+    .await;
+
+    match rows {
+        Ok(items) => HtmlTemplate(LibraryTemplate {
+            nav: NavContext::new("library", Some(user)),
+            tab,
+            items,
+        })
+        .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Ошибка чтения библиотеки: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+/* ---------- Обновления (последние опубликованные главы) ---------- */
+
+#[derive(Debug, FromRow)]
+pub struct UpdateRow {
+    pub chapter_id: i64,
+    pub number: f64,
+    pub label: String,
+    pub chapter_title: String,
+    pub created_at: String,
+    pub series_slug: String,
+    pub series_title: String,
+    pub cover_path: String,
+    pub is_read: bool,
+}
+
+impl UpdateRow {
+    pub fn display_label(&self) -> String {
+        if !self.label.trim().is_empty() {
+            self.label.trim().to_string()
+        } else {
+            format!("Глава {}", format_chapter_number(self.number))
+        }
+    }
+
+    pub fn cover_url(&self) -> String {
+        if self.cover_path.is_empty() {
+            String::new()
+        } else {
+            format!("/media/{}", self.cover_path.trim_start_matches('/'))
+        }
+    }
+
+    pub fn short_date(&self) -> &str {
+        self.created_at.get(..10).unwrap_or(&self.created_at)
+    }
+
+    pub fn read_url(&self) -> String {
+        format!("/read/{}", self.chapter_id)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "updates.html")]
+struct UpdatesTemplate {
+    nav: NavContext,
+    items: Vec<UpdateRow>,
+}
+
+pub async fn updates(State(state): State<AppState>, OptionalUser(user): OptionalUser) -> Response {
+    let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
+    let rows = sqlx::query_as::<_, UpdateRow>(
+        "SELECT c.id AS chapter_id, c.number, c.label, c.title AS chapter_title, c.created_at,
+                s.slug AS series_slug, s.title AS series_title, s.cover_path,
+                EXISTS(SELECT 1 FROM reading_progress rp
+                       WHERE rp.chapter_id = c.id AND rp.user_id = ?) AS is_read
+         FROM chapters c
+         JOIN series s ON s.id = c.series_id
+         WHERE c.status = 'published'
+         ORDER BY c.created_at DESC, c.id DESC
+         LIMIT 60",
+    )
+    .bind(viewer_id)
+    .fetch_all(&state.pool)
+    .await;
+
+    match rows {
+        Ok(items) => HtmlTemplate(UpdatesTemplate {
+            nav: NavContext::new("updates", user.as_ref()),
+            items,
+        })
+        .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Ошибка чтения обновлений: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+/* ---------- История чтения ---------- */
+
+#[derive(Debug, FromRow)]
+pub struct HistoryRow {
+    pub chapter_id: i64,
+    pub number: f64,
+    pub label: String,
+    pub series_slug: String,
+    pub series_title: String,
+    pub cover_path: String,
+    pub page: i64,
+    pub total_pages: i64,
+    pub is_read: bool,
+    pub updated_at: String,
+}
+
+impl HistoryRow {
+    pub fn display_label(&self) -> String {
+        if !self.label.trim().is_empty() {
+            self.label.trim().to_string()
+        } else {
+            format!("Глава {}", format_chapter_number(self.number))
+        }
+    }
+
+    pub fn cover_url(&self) -> String {
+        if self.cover_path.is_empty() {
+            String::new()
+        } else {
+            format!("/media/{}", self.cover_path.trim_start_matches('/'))
+        }
+    }
+
+    pub fn progress_pct(&self) -> i64 {
+        if self.is_read {
+            100
+        } else if self.total_pages > 0 {
+            (self.page * 100 / self.total_pages).clamp(0, 100)
+        } else {
+            0
+        }
+    }
+
+    pub fn short_time(&self) -> String {
+        let iso = &self.updated_at;
+        if iso.len() >= 16 {
+            format!("{} {}", &iso[..10], &iso[11..16])
+        } else {
+            iso.clone()
+        }
+    }
+
+    pub fn read_url(&self) -> String {
+        format!("/read/{}", self.chapter_id)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "history.html")]
+struct HistoryTemplate {
+    nav: NavContext,
+    items: Vec<HistoryRow>,
+}
+
+pub async fn history(State(state): State<AppState>, OptionalUser(user): OptionalUser) -> Response {
+    let Some(user) = user.as_ref() else {
+        return Redirect::to("/login?next=/history").into_response();
+    };
+    let rows = sqlx::query_as::<_, HistoryRow>(
+        "SELECT c.id AS chapter_id, c.number, c.label,
+                s.slug AS series_slug, s.title AS series_title, s.cover_path,
+                rp.page, rp.is_read, rp.updated_at,
+                (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS total_pages
+         FROM reading_progress rp
+         JOIN chapters c ON c.id = rp.chapter_id
+         JOIN series s ON s.id = c.series_id
+         WHERE rp.user_id = ?
+         ORDER BY rp.updated_at DESC
+         LIMIT 50",
+    )
+    .bind(user.id)
+    .fetch_all(&state.pool)
+    .await;
+
+    match rows {
+        Ok(items) => HtmlTemplate(HistoryTemplate {
+            nav: NavContext::new("history", Some(user)),
+            items,
+        })
+        .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Ошибка чтения истории: {err}"),
         )
             .into_response(),
     }

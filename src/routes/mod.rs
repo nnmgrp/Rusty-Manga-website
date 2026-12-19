@@ -1,6 +1,9 @@
 pub mod admin;
+pub mod auth_routes;
+pub mod comments;
 pub mod pages;
 pub mod reader_api;
+pub mod user_api;
 
 use std::path::PathBuf;
 
@@ -13,6 +16,7 @@ use sqlx::SqlitePool;
 pub struct AppState {
     pub pool: SqlitePool,
     pub media_dir: PathBuf,
+    pub cookie_secure: bool,
 }
 
 pub struct HtmlTemplate<T>(pub T);

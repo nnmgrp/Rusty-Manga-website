@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == "register" %}Регистрация{% else %}Вход{% endif %} — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">{% if mode == "register" %}Регистрация{% else %}Вход{% endif %}</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    <div class="auth-card">
+      <div class="auth-tabs">
+        <a href="/login?tab=login&next={{ next }}" class="auth-tab {% if mode == "login" %}active{% endif %}">Вход</a>
+        <a href="/login?tab=register&next={{ next }}" class="auth-tab {% if mode == "register" %}active{% endif %}">Регистрация</a>
+      </div>
+
+      {% if is_first_user %}
+        <div class="notice ok">Это первый аккаунт на сайте — после регистрации он автоматически получит роль администратора.</div>
+      {% endif %}
+      {% if !error.is_empty() %}
+        <div class="notice err">{{ error }}</div>
+      {% endif %}
+
+      {% if mode == "register" %}
+        <form method="post" action="/register" class="admin-form">
+          <input type="hidden" name="next" value="{{ next }}">
+          <label class="field">
+            <span>Имя пользователя</span>
+            <input type="text" name="username" value="{{ username_val }}" required minlength="2" maxlength="32" autocomplete="username" placeholder="от 2 до 32 символов">
+          </label>
+          <label class="field">
+            <span>Пароль</span>
+            <input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="не короче 6 символов">
+          </label>
+          <button type="submit" class="btn-primary">Зарегистрироваться</button>
+        </form>
+      {% else %}
+        <form method="post" action="/login" class="admin-form">
+          <input type="hidden" name="next" value="{{ next }}">
+          <label class="field">
+            <span>Имя пользователя</span>
+            <input type="text" name="username" value="{{ username_val }}" required autocomplete="username">
+          </label>
+          <label class="field">
+            <span>Пароль</span>
+            <input type="password" name="password" required autocomplete="current-password">
+          </label>
+          <button type="submit" class="btn-primary">Войти</button>
+        </form>
+      {% endif %}
+
+      {% if mode == "login" %}
+        <p class="auth-hint">Нет аккаунта? <a href="/login?tab=register&next={{ next }}">Зарегистрируйтесь</a>.</p>
+      {% else %}
+        <p class="auth-hint">Уже есть аккаунт? <a href="/login?tab=login&next={{ next }}">Войдите</a>.</p>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}

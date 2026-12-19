@@ -9,7 +9,9 @@
     </a>
     <div class="topbar-title">{{ series.title }}</div>
     <div class="topbar-actions">
+      {% if nav.is_admin %}
       <a href="/admin" class="icon-btn ghost">Загрузить главу</a>
+      {% endif %}
     </div>
   </div>
 </header>
@@ -40,15 +42,35 @@
       </div>
 
       <div class="detail-actions">
-        {% if let Some(ch_id) = first_chapter_id %}
+        {% if let Some(ch_id) = primary_chapter_id %}
           <a href="/read/{{ ch_id }}" class="btn-primary">
             <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-            <span>Читать · {{ first_chapter_label }}</span>
+            <span>{{ primary_chapter_cta }}</span>
           </a>
         {% else %}
+          {% if nav.is_admin %}
           <a href="/admin" class="btn-secondary" style="width:100%">Загрузить первую главу</a>
+          {% endif %}
         {% endif %}
       </div>
+
+      {% if nav.is_logged_in %}
+        <form method="post" action="/manga/{{ series.slug }}/library" class="lib-controls">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <select name="status" class="select-ctrl" aria-label="Статус в библиотеке">
+            <option value="" {% if lib_status == "" %}selected{% endif %}>Не в библиотеке</option>
+            <option value="reading" {% if lib_status == "reading" %}selected{% endif %}>Читаю</option>
+            <option value="planned" {% if lib_status == "planned" %}selected{% endif %}>В планах</option>
+            <option value="completed" {% if lib_status == "completed" %}selected{% endif %}>Прочитано</option>
+          </select>
+          <input type="number" name="rating" min="1" max="10" value="{% if user_rating > 0 %}{{ user_rating }}{% endif %}" placeholder="Оценка" class="lib-rating" aria-label="Оценка от 1 до 10">
+          <button type="submit" class="btn-secondary">Сохранить</button>
+        </form>
+      {% else %}
+        <div class="lib-login-hint">
+          <a href="/login?next=/manga/{{ series.slug }}">Войдите</a>, чтобы добавить тайтл в библиотеку и сохранять прогресс чтения.
+        </div>
+      {% endif %}
 
       {% if !series.description.is_empty() %}
         <div class="desc-block">
@@ -85,19 +107,29 @@
         {% if chapters.is_empty() %}
           <div class="empty-state" style="padding:40px 16px">
             <div class="empty-title">Глав пока нет</div>
+            {% if nav.is_admin %}
             <div>Добавьте главу в <a href="/admin" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
+            {% endif %}
           </div>
         {% else %}
           <div class="chapter-list">
             {% for ch in chapters %}
-              <a href="/read/{{ ch.id }}" class="chapter-row">
-                <span class="chapter-main">
+              <div class="chapter-row {% if ch.is_read %}read{% endif %}">
+                <a href="/read/{{ ch.id }}" class="chapter-main">
                   <span class="chapter-name">{{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}</span>
                   <span class="chapter-meta">
                     {{ ch.date }}{% if !ch.translator.is_empty() %} · {{ ch.translator }}{% endif %} · {{ ch.page_count }} стр.
                   </span>
-                </span>
-              </a>
+                </a>
+                {% if nav.is_logged_in %}
+                  <form method="post" action="/manga/{{ series.slug }}/chapters/{{ ch.id }}/toggle-read">
+                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                    <button type="submit" class="check-btn {% if ch.is_read %}checked{% endif %}" title="{% if ch.is_read %}Отметить непрочитанной{% else %}Отметить прочитанной{% endif %}" aria-label="Переключить «прочитано»">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>
+                    </button>
+                  </form>
+                {% endif %}
+              </div>
             {% endfor %}
           </div>
         {% endif %}

@@ -1,3 +1,4 @@
+mod auth;
 mod cli;
 mod config;
 mod db;
@@ -12,7 +13,7 @@ use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{header, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
@@ -23,6 +24,7 @@ use crate::config::Config;
 use crate::routes::AppState;
 
 const MAX_UPLOAD_BYTES: usize = 256 * 1024 * 1024; // 256 МБ под крупные CBZ-главы
+const MAX_JSON_BYTES: usize = 64 * 1024; // 64 КБ на JSON-запросы комментариев
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,10 +39,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(&cfg.media_dir)?;
     let pool = db::init_pool(&cfg.database_url).await?;
 
-    // CLI-режим: `cargo run -- import <slug> <num> <folder> [title]`
+    // CLI-режимы:
+    //   cargo run -- import <slug> <num> <folder> [title]
+    //   cargo run -- set-role <username> <user|mod|admin>
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("import") {
-        return cli::run_import(&pool, &cfg.media_dir, &args[1..]).await;
+    match args.first().map(String::as_str) {
+        Some("import") => return cli::run_import(&pool, &cfg.media_dir, &args[1..]).await,
+        Some("set-role") => {
+            cli::run_set_role(&pool, &args[1..]).await?;
+            return Ok(());
+        }
+        _ => {}
     }
 
     if !cfg.mrv_dist_dir.join("embed.js").is_file() {
@@ -53,6 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState {
         pool,
         media_dir: cfg.media_dir.clone(),
+        cookie_secure: cfg.cookie_secure,
     };
 
     let upload_routes = Router::new()
@@ -60,10 +70,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/admin/chapters", post(routes::admin::upload_chapter))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
 
+    let comments_routes = Router::new()
+        .route(
+            "/api/comments",
+            get(routes::comments::list_comments).post(routes::comments::create_comment),
+        )
+        .route(
+            "/api/comments/{id}",
+            delete(routes::comments::delete_comment),
+        )
+        .route(
+            "/api/comments/{id}/like",
+            put(routes::comments::toggle_like),
+        )
+        .route("/api/comments/{id}/pin", put(routes::comments::toggle_pin))
+        .route(
+            "/api/comments/{id}/hide",
+            put(routes::comments::hide_comment),
+        )
+        .route(
+            "/api/comments/{id}/restore",
+            put(routes::comments::restore_comment),
+        )
+        .route(
+            "/api/comments/{id}/report",
+            post(routes::comments::report_comment),
+        )
+        .layer(DefaultBodyLimit::max(MAX_JSON_BYTES));
+
     let app = Router::new()
         .route("/", get(routes::pages::catalog))
         .route("/manga/{slug}", get(routes::pages::series_detail))
         .route("/read/{chapter_id}", get(routes::pages::read_chapter))
+        .route("/library", get(routes::pages::library))
+        .route("/updates", get(routes::pages::updates))
+        .route("/history", get(routes::pages::history))
+        .route("/history/clear", post(routes::user_api::clear_history))
+        .route(
+            "/manga/{slug}/library",
+            post(routes::user_api::update_library),
+        )
+        .route(
+            "/manga/{slug}/chapters/{id}/toggle-read",
+            post(routes::user_api::toggle_chapter_read),
+        )
+        .route("/api/progress", post(routes::user_api::save_progress))
+        .route(
+            "/login",
+            get(routes::auth_routes::login_page).post(routes::auth_routes::login_submit),
+        )
+        .route("/register", post(routes::auth_routes::register_submit))
+        .route("/logout", post(routes::auth_routes::logout_submit))
         .route(
             "/api/chapters/{id}/manifest.json",
             get(routes::reader_api::chapter_manifest),
@@ -86,6 +143,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(routes::admin::delete_series),
         )
         .merge(upload_routes)
+        .merge(comments_routes)
         .nest_service("/static/mrv", ServeDir::new(&cfg.mrv_dist_dir))
         .nest_service("/static", ServeDir::new("static"))
         .nest_service("/media", ServeDir::new(&cfg.media_dir))

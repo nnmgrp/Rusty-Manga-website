@@ -68,3 +68,28 @@ pub async fn run_import(
     );
     Ok(())
 }
+
+pub async fn run_set_role(
+    pool: &SqlitePool,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if args.len() < 2 {
+        eprintln!("Использование:\n  cargo run -- set-role <username> <user|mod|admin>");
+        std::process::exit(2);
+    }
+    let username = args[0].trim();
+    let role = args[1].trim();
+    if !matches!(role, "user" | "mod" | "admin") {
+        return Err(format!("Неизвестная роль '{role}'. Допустимо: user, mod, admin").into());
+    }
+    let res = sqlx::query("UPDATE users SET role = ? WHERE LOWER(username) = LOWER(?)")
+        .bind(role)
+        .bind(username)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(format!("Пользователь '{username}' не найден").into());
+    }
+    println!("Пользователю '{username}' назначена роль '{role}'.");
+    Ok(())
+}

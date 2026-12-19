@@ -88,6 +88,7 @@ impl SeriesCatalogRow {
 }
 
 #[derive(Debug, Clone, FromRow)]
+#[allow(dead_code)]
 pub struct ChapterRow {
     pub id: i64,
     pub series_id: i64,
@@ -108,10 +109,6 @@ impl ChapterRow {
         } else {
             format!("Глава {}", format_chapter_number(self.number))
         }
-    }
-
-    pub fn short_date(&self) -> &str {
-        self.created_at.get(..10).unwrap_or(&self.created_at)
     }
 
     pub fn is_draft(&self) -> bool {

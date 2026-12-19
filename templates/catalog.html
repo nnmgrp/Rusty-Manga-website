@@ -20,7 +20,9 @@
         <option value="completed" {% if status == "completed" %}selected{% endif %}>Завершён</option>
         <option value="hiatus" {% if status == "hiatus" %}selected{% endif %}>Пауза</option>
       </select>
+      {% if nav.is_admin %}
       <a href="/admin" class="btn-secondary" style="height:36px">+ Добавить</a>
+      {% endif %}
     </div>
   </form>
 </header>
@@ -30,7 +32,11 @@
     {% if series.is_empty() %}
       <div class="empty-state">
         <div class="empty-title">Каталог пока пуст</div>
+        {% if nav.is_admin %}
         <div>Создайте первый тайтл и загрузите главу в <a href="/admin" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
+        {% else %}
+        <div>Загляните позже — тайтлы скоро появятся.</div>
+        {% endif %}
       </div>
     {% else %}
       <div class="poster-grid">

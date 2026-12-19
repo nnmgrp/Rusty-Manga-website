@@ -7,11 +7,20 @@ pub struct Config {
     pub database_url: String,
     pub media_dir: PathBuf,
     pub mrv_dist_dir: PathBuf,
+    pub cookie_secure: bool,
 }
 
 impl Config {
     pub fn from_env() -> Self {
         let _ = dotenvy::dotenv();
+        let cookie_secure = matches!(
+            env::var("COOKIE_SECURE")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "1" | "true" | "yes" | "on"
+        );
         Self {
             bind: env::var("BIND").unwrap_or_else(|_| "127.0.0.1:3000".to_string()),
             database_url: env::var("DATABASE_URL")
@@ -22,6 +31,7 @@ impl Config {
             mrv_dist_dir: PathBuf::from(
                 env::var("MRV_DIST_DIR").unwrap_or_else(|_| "../GLM_0.2.0/dist".to_string()),
             ),
+            cookie_secure,
         }
     }
 }

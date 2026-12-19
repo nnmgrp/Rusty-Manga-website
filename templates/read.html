@@ -25,7 +25,11 @@
     id="reader"
     manifest="/api/chapters/{{ chapter_id }}/manifest.json"
     home-url="/manga/{{ series_slug }}"
-    comments="off"
+    comments="open"
+    comments-api="/api/comments"
+    comments-credentials="same-origin"{% if is_logged_in %}
+    comments-me="{{ user_id }}"
+    comments-csrf="{{ csrf_token }}"{% endif %}
     theme="auto"
   ></manga-reader>
 
@@ -38,9 +42,48 @@
         reader.setAttribute('theme', theme);
       }
 
+      var isLoggedIn = {% if is_logged_in %}true{% else %}false{% endif %};
+      var csrfToken = "{{ csrf_token }}";
+      var initialChapterId = {{ chapter_id }};
+      var progressTimer = null;
+
+      function sendProgress(chapterId, page, pages, finished) {
+        if (!isLoggedIn || !chapterId) return;
+        try {
+          fetch('/api/progress', {
+            method: 'POST',
+            credentials: 'same-origin',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-CSRF-Token': csrfToken
+            },
+            body: JSON.stringify({
+              chapterId: String(chapterId),
+              page: page || 1,
+              pages: pages || 0,
+              finished: !!finished
+            })
+          });
+        } catch (e) {}
+      }
+
+      function scheduleProgress(chapterId, page, pages) {
+        if (!isLoggedIn) return;
+        if (progressTimer !== null) clearTimeout(progressTimer);
+        progressTimer = setTimeout(function () {
+          progressTimer = null;
+          sendProgress(chapterId, page, pages, false);
+        }, 350);
+      }
+
       // При переходе на следующую главу внутри <manga-reader> обновляем URL и заголовок вкладки.
       reader.addEventListener('mrv-chapter-change', function (ev) {
         var d = ev.detail || {};
+        if (progressTimer !== null) {
+          clearTimeout(progressTimer);
+          progressTimer = null;
+        }
         if (d.id) {
           var nextPath = '/read/' + encodeURIComponent(d.id);
           if (location.pathname !== nextPath) {
@@ -54,6 +97,24 @@
           if (d.series) parts.push(d.series);
           document.title = parts.join(' · ');
         }
+      });
+
+      // Смена страницы: прогресс отправляется с задержкой 350 мс, чтобы не спамить API.
+      reader.addEventListener('mrv-page-change', function (ev) {
+        var d = ev.detail || {};
+        var chapterId = d.chapterId || initialChapterId;
+        scheduleProgress(chapterId, d.page || 1, d.pages || 0);
+      });
+
+      // Конец главы: отправляем сразу, помечая главу прочитанной.
+      reader.addEventListener('mrv-chapter-end', function (ev) {
+        var d = ev.detail || {};
+        var chapterId = d.chapterId || initialChapterId;
+        if (progressTimer !== null) {
+          clearTimeout(progressTimer);
+          progressTimer = null;
+        }
+        sendProgress(chapterId, d.page || d.pages || 1, d.pages || 0, true);
       });
     })();
   </script>

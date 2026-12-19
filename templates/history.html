@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}История чтения — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">История чтения</div>
+    {% if !items.is_empty() %}
+      <div class="topbar-actions">
+        <form method="post" action="/history/clear" onsubmit="return confirm('Очистить всю историю чтения?')">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <button type="submit" class="icon-btn ghost">Очистить историю</button>
+        </form>
+      </div>
+    {% endif %}
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if items.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">История пуста</div>
+        <div>Откройте любую главу — она появится здесь, а прогресс сохранится за вами.</div>
+      </div>
+    {% else %}
+      <div class="list">
+        {% for item in items %}
+          <div class="list-row">
+            <a href="/manga/{{ item.series_slug }}" class="mini-cover" aria-hidden="true" tabindex="-1">
+              {% if !item.cover_url().is_empty() %}
+                <img src="{{ item.cover_url() }}" alt="" loading="lazy" decoding="async">
+              {% else %}
+                <span class="mini-cover-fallback">?</span>
+              {% endif %}
+            </a>
+            <div class="list-main">
+              <span class="list-title">{{ item.series_title }}</span>
+              <span class="list-meta">{{ item.display_label() }}{% if item.is_read %} · Прочитано{% else %} · стр. {{ item.page }}{% endif %} · {{ item.short_time() }}</span>
+              <div class="progress-bar" aria-label="Прогресс чтения"><div class="progress-fill" style="width: {{ item.progress_pct() }}%"></div></div>
+            </div>
+            <a href="{{ item.read_url() }}" class="btn-primary list-action">Продолжить</a>
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

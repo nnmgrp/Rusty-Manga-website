@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Библиотека — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Моя библиотека</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    <div class="tabs-bar">
+      <a href="/library?tab=all" class="tab-btn {% if tab == "all" %}active{% endif %}">Все</a>
+      <a href="/library?tab=reading" class="tab-btn {% if tab == "reading" %}active{% endif %}">Читаю</a>
+      <a href="/library?tab=planned" class="tab-btn {% if tab == "planned" %}active{% endif %}">В планах</a>
+      <a href="/library?tab=completed" class="tab-btn {% if tab == "completed" %}active{% endif %}">Прочитано</a>
+    </div>
+
+    {% if items.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Здесь пока пусто</div>
+        <div>Откройте <a href="/" style="color:var(--accent-strong);text-decoration:underline">каталог</a>, выберите тайтл и добавьте его в библиотеку.</div>
+      </div>
+    {% else %}
+      <div class="poster-grid">
+        {% for item in items %}
+          <a href="/manga/{{ item.slug }}" class="manga-card">
+            <div class="poster-frame">
+              {% if !item.cover_url().is_empty() %}
+                <img src="{{ item.cover_url() }}" alt="{{ item.title }}" loading="lazy" decoding="async">
+              {% else %}
+                <div class="poster-fallback">{{ item.initial() }}</div>
+              {% endif %}
+              {% if item.unread() > 0 %}
+                <span class="unread-badge" title="Непрочитанных глав">{{ item.unread() }}</span>
+              {% endif %}
+            </div>
+            <div class="card-title">{{ item.title }}</div>
+            <div class="card-meta">{{ item.status_label() }} · {{ item.read_chapters }}/{{ item.total_chapters }} гл.</div>
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

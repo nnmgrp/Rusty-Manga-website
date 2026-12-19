@@ -20,6 +20,7 @@
       <section class="admin-card">
         <h2>Новый тайтл</h2>
         <form method="post" action="/admin/series" enctype="multipart/form-data" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
           <label class="field">
             <span>Название *</span>
             <input type="text" name="title" required placeholder="Хидзуки-сан из полицейского участка…">
@@ -102,6 +103,7 @@
           <p class="setting-desc">Сначала создайте хотя бы один тайтл слева.</p>
         {% else %}
           <form method="post" action="/admin/chapters" enctype="multipart/form-data" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
             <label class="field">
               <span>Тайтл *</span>
               <select name="series_id" required>
@@ -163,6 +165,7 @@
                   <span class="chapter-meta"> · /manga/{{ s.slug }} · {{ s.format_label }} · {{ s.reading_direction }}</span>
                 </div>
                 <form method="post" action="/admin/series/{{ s.id }}/delete" onsubmit="return confirm('Удалить тайтл и все его главы?')">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
                   <button type="submit" class="text-btn danger">Удалить тайтл</button>
                 </form>
               </div>
@@ -180,11 +183,13 @@
                         <span class="chapter-meta">id={{ ch.id }} · {{ ch.page_count }} стр.</span>
                       </a>
                       <form method="post" action="/admin/chapters/{{ ch.id }}/toggle-status">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
                         <button type="submit" class="text-btn">
                           {% if ch.is_draft %}Опубликовать{% else %}В черновик{% endif %}
                         </button>
                       </form>
                       <form method="post" action="/admin/chapters/{{ ch.id }}/delete" onsubmit="return confirm('Удалить главу?')">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
                         <button type="submit" class="text-btn danger">Удалить</button>
                       </form>
                     </div>
