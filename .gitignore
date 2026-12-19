@@ -1,0 +1,10 @@
+/target/
+/site.db
+/site.db-*
+/site.db.bak
+/data/
+/media/
+.env
+*.pdb
+.DS_Store
+Thumbs.db

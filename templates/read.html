@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ chapter_label }}{% if !chapter_title.is_empty() %} — {{ chapter_title }}{% endif %} · {{ series_title }}</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c0d11;
+    }
+    manga-reader {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <manga-reader
+    id="reader"
+    manifest="/api/chapters/{{ chapter_id }}/manifest.json"
+    home-url="/manga/{{ series_slug }}"
+    comments="off"
+    theme="auto"
+  ></manga-reader>
+
+  <script type="module" src="/static/mrv/embed.js"></script>
+  <script>
+    (function () {
+      var reader = document.getElementById('reader');
+      var theme = localStorage.getItem('manga_site_theme');
+      if (theme === 'light' || theme === 'dark' || theme === 'auto') {
+        reader.setAttribute('theme', theme);
+      }
+
+      // При переходе на следующую главу внутри <manga-reader> обновляем URL и заголовок вкладки.
+      reader.addEventListener('mrv-chapter-change', function (ev) {
+        var d = ev.detail || {};
+        if (d.id) {
+          var nextPath = '/read/' + encodeURIComponent(d.id);
+          if (location.pathname !== nextPath) {
+            history.replaceState(null, '', nextPath);
+          }
+        }
+        if (d.title || d.series) {
+          var parts = [];
+          if (d.chapterLabel) parts.push(d.chapterLabel);
+          if (d.title && d.title !== d.chapterLabel) parts.push(d.title);
+          if (d.series) parts.push(d.series);
+          document.title = parts.join(' · ');
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

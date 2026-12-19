@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}{{ series.title }} — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/" class="icon-btn ghost">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      <span>Каталог</span>
+    </a>
+    <div class="topbar-title">{{ series.title }}</div>
+    <div class="topbar-actions">
+      <a href="/admin" class="icon-btn ghost">Загрузить главу</a>
+    </div>
+  </div>
+</header>
+
+<div class="detail-container">
+  <div class="detail-layout">
+    <section class="detail-left">
+      <div class="detail-identity">
+        <div class="detail-cover">
+          {% if !cover_url.is_empty() %}
+            <img src="{{ cover_url }}" alt="{{ series.title }}" decoding="async">
+          {% else %}
+            <div class="poster-fallback">?</div>
+          {% endif %}
+        </div>
+        <div class="detail-head">
+          <h1 class="detail-title">{{ series.title }}</h1>
+          {% if !series.alt_titles.is_empty() %}
+            <p class="detail-alt">{{ series.alt_titles }}</p>
+          {% endif %}
+          <div class="detail-subline">
+            {% if let Some(y) = series.year %}<span>{{ y }}</span><span>·</span>{% endif %}
+            <span>{{ series.country }}</span><span>·</span>
+            <span>{{ status_label }}</span><span>·</span>
+            <span>{{ format_label }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="detail-actions">
+        {% if let Some(ch_id) = first_chapter_id %}
+          <a href="/read/{{ ch_id }}" class="btn-primary">
+            <svg class="ic" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>Читать · {{ first_chapter_label }}</span>
+          </a>
+        {% else %}
+          <a href="/admin" class="btn-secondary" style="width:100%">Загрузить первую главу</a>
+        {% endif %}
+      </div>
+
+      {% if !series.description.is_empty() %}
+        <div class="desc-block">
+          <p class="desc-text" id="detail-desc">{{ series.description }}</p>
+          <button type="button" class="desc-toggle" id="desc-toggle">Показать полностью</button>
+        </div>
+      {% endif %}
+
+      {% if !series.age_rating.is_empty() %}
+        <div class="age-warning">
+          <span class="age-pill">{{ series.age_rating }}</span>
+          <span>Возрастное ограничение</span>
+        </div>
+      {% endif %}
+
+      {% if !genres.is_empty() %}
+        <div class="genres-row">
+          {% for g in genres %}
+            <span class="genre-tag">{{ g }}</span>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if !series.author.is_empty() %}
+        <div class="detail-subline">Автор: {{ series.author }}</div>
+      {% endif %}
+    </section>
+
+    <section class="detail-right">
+      <div class="detail-chapters-wrap">
+        <div class="chapters-toolbar">
+          <div class="chapters-summary">Опубликованные главы ({{ chapters.len() }})</div>
+        </div>
+        {% if chapters.is_empty() %}
+          <div class="empty-state" style="padding:40px 16px">
+            <div class="empty-title">Глав пока нет</div>
+            <div>Добавьте главу в <a href="/admin" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
+          </div>
+        {% else %}
+          <div class="chapter-list">
+            {% for ch in chapters %}
+              <a href="/read/{{ ch.id }}" class="chapter-row">
+                <span class="chapter-main">
+                  <span class="chapter-name">{{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}</span>
+                  <span class="chapter-meta">
+                    {{ ch.date }}{% if !ch.translator.is_empty() %} · {{ ch.translator }}{% endif %} · {{ ch.page_count }} стр.
+                  </span>
+                </span>
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

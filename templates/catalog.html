@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Каталог — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <form class="topbar-inner" method="get" action="/">
+    <div class="search-box">
+      <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" class="search-input" name="q" value="{{ q }}" placeholder="Поиск по названию или автору…" aria-label="Поиск">
+    </div>
+    <div class="topbar-actions">
+      <select class="select-ctrl" name="format" onchange="this.form.submit()" aria-label="Формат">
+        <option value="" {% if format == "" %}selected{% endif %}>Все форматы</option>
+        <option value="manga" {% if format == "manga" %}selected{% endif %}>Манга</option>
+        <option value="manhwa" {% if format == "manhwa" %}selected{% endif %}>Манхва</option>
+        <option value="comic" {% if format == "comic" %}selected{% endif %}>Комикс</option>
+      </select>
+      <select class="select-ctrl" name="status" onchange="this.form.submit()" aria-label="Статус">
+        <option value="" {% if status == "" %}selected{% endif %}>Любой статус</option>
+        <option value="ongoing" {% if status == "ongoing" %}selected{% endif %}>Онгоинг</option>
+        <option value="completed" {% if status == "completed" %}selected{% endif %}>Завершён</option>
+        <option value="hiatus" {% if status == "hiatus" %}selected{% endif %}>Пауза</option>
+      </select>
+      <a href="/admin" class="btn-secondary" style="height:36px">+ Добавить</a>
+    </div>
+  </form>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if series.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Каталог пока пуст</div>
+        <div>Создайте первый тайтл и загрузите главу в <a href="/admin" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
+      </div>
+    {% else %}
+      <div class="poster-grid">
+        {% for item in series %}
+          <a href="/manga/{{ item.slug }}" class="manga-card">
+            <div class="poster-frame">
+              {% if !item.cover_url().is_empty() %}
+                <img src="{{ item.cover_url() }}" alt="{{ item.title }}" loading="lazy" decoding="async">
+              {% else %}
+                <div class="poster-fallback">{{ item.initial() }}</div>
+              {% endif %}
+            </div>
+            <div class="card-title">{{ item.title }}</div>
+            <div class="card-meta">
+              {% if let Some(y) = item.year %}{{ y }} · {% endif %}{{ item.chapter_count }} гл.
+            </div>
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
