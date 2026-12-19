@@ -24,10 +24,9 @@
             <span class="log-time">{{ e.created_short() }}</span>
             <span class="log-action">{{ e.action_label() }}</span>
             <span class="log-actor">{{ e.actor_name }}</span>
-            <span class="log-target">{{ e.target_label() }}</span>
-            {% if !e.details.is_empty() %}
-              <span class="log-details">{{ e.details }}</span>
-            {% endif %}
+            <span class="log-target">
+              {{ e.target_label() }}{% if !e.details.is_empty() %} <span class="log-details">· {{ e.details }}</span>{% endif %}
+            </span>
           </div>
         {% endfor %}
       </div>

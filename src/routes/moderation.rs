@@ -65,6 +65,7 @@ async fn log_action(
 #[derive(Debug, FromRow)]
 struct ReportView {
     id: i64,
+    chapter_id: i64,
     reporter_name: String,
     reason: String,
     created_at: String,
@@ -116,7 +117,7 @@ pub async fn reports_page(
         Err(resp) => return resp,
     };
     let items = sqlx::query_as::<_, ReportView>(
-        "SELECT r.id,
+        "SELECT r.id, c.chapter_id,
                 COALESCE(ru.username, '—') AS reporter_name,
                 r.reason, r.created_at,
                 COALESCE(cu.username, '—') AS comment_author,
@@ -167,6 +168,26 @@ async fn close_report(state: &AppState, report_id: i64, moderator_id: i64, statu
     .await
     .map(|r| r.rows_affected() > 0)
     .unwrap_or(false)
+}
+
+/// Закрывает все открытые жалобы на комментарий (после скрытия/удаления).
+async fn close_reports_for_comment(
+    state: &AppState,
+    comment_id: i64,
+    moderator_id: i64,
+    status: &str,
+) {
+    let now = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
+    let _ = sqlx::query(&format!(
+        "UPDATE comment_reports
+         SET status = ?, resolved_by = ?, resolved_at = {now}
+         WHERE comment_id = ? AND status = 'open'"
+    ))
+    .bind(status)
+    .bind(moderator_id)
+    .bind(comment_id)
+    .execute(&state.pool)
+    .await;
 }
 
 pub async fn resolve_report(
@@ -285,7 +306,7 @@ pub async fn hide_reported_comment(
         &format!("from report #{report_id}"),
     )
     .await;
-    close_report(&state, report_id, moderator.id, "resolved").await;
+    close_reports_for_comment(&state, comment_id, moderator.id, "resolved").await;
     Redirect::to("/mod/reports?ok=hidden").into_response()
 }
 
@@ -332,7 +353,7 @@ pub async fn delete_reported_comment(
         &format!("from report #{report_id}"),
     )
     .await;
-    close_report(&state, report_id, moderator.id, "resolved").await;
+    close_reports_for_comment(&state, comment_id, moderator.id, "resolved").await;
     Redirect::to("/mod/reports?ok=deleted").into_response()
 }
 
@@ -379,7 +400,10 @@ pub async fn users_page(
         Err(resp) => return resp,
     };
     let items = sqlx::query_as::<_, UserRow>(
-        "SELECT id, username, role, muted_until, banned_at
+        "SELECT id, username, role,
+                CASE WHEN muted_until > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                     THEN muted_until ELSE NULL END AS muted_until,
+                banned_at
          FROM users
          ORDER BY id ASC
          LIMIT 200",
@@ -397,6 +421,36 @@ pub struct MuteForm {
     days: String,
 }
 
+/// Проверка, что модератор может применить санкцию к `target_id`:
+/// нельзя к самому себе, к админу (никому, кроме админа) и к модератору
+/// (только для админа); цель должна существовать.
+async fn ensure_can_sanction(
+    state: &AppState,
+    actor: &AuthUser,
+    target_id: i64,
+) -> Result<(), Response> {
+    if actor.id == target_id {
+        return Err(bad_request("Нельзя применить санкцию к самому себе"));
+    }
+    let Some(target_role) = sqlx::query_scalar::<_, String>("SELECT role FROM users WHERE id = ?")
+        .bind(target_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten()
+    else {
+        return Err(not_found("Пользователь не найден"));
+    };
+    if target_role == "admin" || (target_role == "mod" && !actor.is_admin()) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Недостаточно прав для этого пользователя",
+        )
+            .into_response());
+    }
+    Ok(())
+}
+
 pub async fn mute_user(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
@@ -409,6 +463,9 @@ pub async fn mute_user(
     };
     if !verify_csrf_token(&moderator, &form._csrf) {
         return forbidden_csrf();
+    }
+    if let Err(resp) = ensure_can_sanction(&state, &moderator, user_id).await {
+        return resp;
     }
     let days: i64 = match form.days.trim().parse::<i64>() {
         Ok(d) if (1..=3650).contains(&d) => d,
@@ -448,6 +505,9 @@ pub async fn unmute_user(
     if !verify_csrf_token(&moderator, &form._csrf) {
         return forbidden_csrf();
     }
+    if let Err(resp) = ensure_can_sanction(&state, &moderator, user_id).await {
+        return resp;
+    }
     let _ = sqlx::query("UPDATE users SET muted_until = NULL WHERE id = ?")
         .bind(user_id)
         .execute(&state.pool)
@@ -477,8 +537,8 @@ pub async fn ban_user(
     if !verify_csrf_token(&moderator, &form._csrf) {
         return forbidden_csrf();
     }
-    if moderator.id == user_id {
-        return bad_request("Нельзя забанить самого себя");
+    if let Err(resp) = ensure_can_sanction(&state, &moderator, user_id).await {
+        return resp;
     }
     let _ = sqlx::query(
         "UPDATE users
@@ -516,6 +576,9 @@ pub async fn unban_user(
     };
     if !verify_csrf_token(&moderator, &form._csrf) {
         return forbidden_csrf();
+    }
+    if let Err(resp) = ensure_can_sanction(&state, &moderator, user_id).await {
+        return resp;
     }
     let _ = sqlx::query("UPDATE users SET banned_at = NULL WHERE id = ?")
         .bind(user_id)

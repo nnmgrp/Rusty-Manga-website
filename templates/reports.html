@@ -27,7 +27,7 @@
           <div class="report-card">
             <div class="report-head">
               <span class="report-id">Жалоба #{{ r.id }}</span>
-              <span class="report-meta">от {{ r.reporter_name }} · {{ r.created_short() }}</span>
+              <span class="report-meta">от {{ r.reporter_name }} · {{ r.created_short() }} · <a href="/read/{{ r.chapter_id }}" style="color:var(--accent-strong)">к главе</a></span>
             </div>
             {% if r.reason.is_empty() %}
               <div class="report-reason muted">Причина не указана</div>

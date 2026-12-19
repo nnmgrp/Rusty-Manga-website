@@ -52,7 +52,7 @@
           <span class="nav-tooltip" role="tooltip">История</span>
         </a>
         {% if nav.is_moderator %}
-        <a href="/mod/reports" class="nav-item {% if nav.active == "mod" %}active{% endif %}">
+        <a href="/mod/reports" class="nav-item {% if nav.active.starts_with("mod") %}active{% endif %}">
           <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
           <span class="nav-label">Модерация</span>
           <span class="nav-tooltip" role="tooltip">Модерация</span>
@@ -128,7 +128,7 @@
         <span>История</span>
       </a>
       {% if nav.is_moderator %}
-      <a href="/mod/reports" class="mob-btn {% if nav.active == "mod" %}active{% endif %}">
+      <a href="/mod/reports" class="mob-btn {% if nav.active.starts_with("mod") %}active{% endif %}">
         <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
         <span>Модерация</span>
       </a>

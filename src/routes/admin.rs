@@ -505,6 +505,7 @@ pub async fn edit_series_page(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
     Path(series_id): Path<i64>,
+    Query(q): Query<AdminQuery>,
 ) -> Response {
     let admin = match require_admin(&user) {
         Ok(u) => u.clone(),
@@ -521,13 +522,18 @@ pub async fn edit_series_page(
     };
     let genres_joined = series.genres().join(", ");
     let cover_url = series.cover_url();
+    let notice_ok = if q.ok == "saved" {
+        "Изменения сохранены.".to_string()
+    } else {
+        String::new()
+    };
     HtmlTemplate(SeriesEditTemplate {
         nav: NavContext::new("admin", Some(&admin)),
         series,
         genres_joined,
         cover_url,
-        notice_ok: String::new(),
-        notice_err: String::new(),
+        notice_ok,
+        notice_err: q.err,
     })
     .into_response()
 }
@@ -657,7 +663,7 @@ pub async fn edit_series_submit(
             Ok(rel) => {
                 let old_cover = cover_path.clone();
                 cover_path = rel;
-                if !old_cover.is_empty() {
+                if !old_cover.is_empty() && old_cover != cover_path {
                     let _ = fs::remove_file(state.media_dir.join(&old_cover));
                 }
             }
@@ -716,6 +722,7 @@ pub async fn edit_chapter_page(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
     Path(chapter_id): Path<i64>,
+    Query(q): Query<AdminQuery>,
 ) -> Response {
     let admin = match require_admin(&user) {
         Ok(u) => u.clone(),
@@ -730,12 +737,17 @@ pub async fn edit_chapter_page(
         .await
         .ok()
         .flatten();
+    let notice_ok = if q.ok == "saved" {
+        "Изменения сохранены.".to_string()
+    } else {
+        String::new()
+    };
     HtmlTemplate(ChapterEditTemplate {
         nav: NavContext::new("admin", Some(&admin)),
         chapter,
         series_title: series_title.unwrap_or_default(),
-        notice_ok: String::new(),
-        notice_err: String::new(),
+        notice_ok,
+        notice_err: q.err,
     })
     .into_response()
 }
@@ -754,15 +766,15 @@ pub async fn edit_chapter_submit(
         return forbidden_csrf();
     }
     let back = format!("/admin/chapters/{chapter_id}/edit");
-    let Some(chapter) = fetch_chapter_view(&state, chapter_id).await else {
+    if fetch_chapter_view(&state, chapter_id).await.is_none() {
         return (StatusCode::NOT_FOUND, "Глава не найдена").into_response();
+    }
+    let Ok(number) = form.number.trim().replace(',', ".").parse::<f64>() else {
+        return redirect_err_to(
+            &back,
+            "Укажите корректный номер главы (например, 1 или 12.5)",
+        );
     };
-    let number = form
-        .number
-        .trim()
-        .replace(',', ".")
-        .parse::<f64>()
-        .unwrap_or(chapter.number);
     let status = match form.status.trim() {
         "published" => "published",
         "draft" => "draft",

@@ -67,6 +67,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let upload_routes = Router::new()
         .route("/admin/series", post(routes::admin::create_series))
+        .route(
+            "/admin/series/{id}/edit",
+            post(routes::admin::edit_series_submit),
+        )
         .route("/admin/chapters", post(routes::admin::upload_chapter))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
 
@@ -132,7 +136,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/admin", get(routes::admin::admin_page))
         .route(
             "/admin/series/{id}/edit",
-            get(routes::admin::edit_series_page).post(routes::admin::edit_series_submit),
+            get(routes::admin::edit_series_page),
         )
         .route(
             "/admin/chapters/{id}/edit",
