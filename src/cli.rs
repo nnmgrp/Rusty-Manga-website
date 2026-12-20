@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sqlx::SqlitePool;
 
@@ -136,4 +136,132 @@ pub async fn run_rebuild_thumbs(
         thumbs::format_bytes_human(summary.saved_bytes()),
     );
     Ok(())
+}
+
+/// Выполняет консистентный горячий бэкап SQLite (в т.ч. поверх живой WAL-БД) через `VACUUM INTO`.
+pub async fn backup_database(
+    pool: &SqlitePool,
+    output_path: &Path,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    if output_path.exists() {
+        return Err(format!(
+            "Файл бэкапа '{}' уже существует — перезапись запрещена",
+            output_path.display()
+        )
+        .into());
+    }
+    if let Some(parent) = output_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let dest = output_path
+        .to_str()
+        .ok_or("Путь бэкапа должен быть валидной UTF-8 строкой")?;
+    sqlx::query("VACUUM INTO ?")
+        .bind(dest)
+        .execute(pool)
+        .await?;
+    Ok(fs::metadata(output_path)?.len())
+}
+
+pub async fn run_backup(
+    pool: &SqlitePool,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if args.len() > 1 {
+        eprintln!("Использование:\n  cargo run -- backup [output_path]");
+        std::process::exit(2);
+    }
+    let output_path = match args.first() {
+        Some(raw) => PathBuf::from(raw),
+        None => {
+            let stamp: String = sqlx::query_scalar("SELECT strftime('%Y%m%d-%H%M%S', 'now')")
+                .fetch_one(pool)
+                .await?;
+            PathBuf::from(format!("data/backups/site-{stamp}.db"))
+        }
+    };
+    let size = backup_database(pool, &output_path).await?;
+    println!(
+        "Бэкап создан: {} ({})",
+        output_path.display(),
+        thumbs::format_bytes_human(i128::from(size))
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::{
+        SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
+    };
+    use std::str::FromStr;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn backup_creates_readable_sqlite_and_refuses_overwrite() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("mrv_backup_test_{}_{nanos}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src_db = dir.join("source.db");
+        let backup_db = dir.join("backups").join("copy.db");
+
+        let src_url = format!("sqlite://{}", src_db.to_string_lossy().replace('\\', "/"));
+        let opts = SqliteConnectOptions::from_str(&src_url)
+            .unwrap()
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .synchronous(SqliteSynchronous::Normal)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts)
+            .await
+            .expect("open source wal db");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrate source");
+        sqlx::query("INSERT INTO series (slug, title) VALUES ('demo', 'Демо')")
+            .execute(&pool)
+            .await
+            .expect("insert series");
+
+        let size = backup_database(&pool, &backup_db)
+            .await
+            .expect("create backup");
+        assert!(size > 0);
+        assert!(backup_db.is_file());
+
+        // Повторный бэкап в тот же путь обязан отказать без перезаписи.
+        let overwrite_err = backup_database(&pool, &backup_db)
+            .await
+            .expect_err("must refuse overwrite");
+        assert!(overwrite_err.to_string().contains("уже существует"));
+
+        let backup_url = format!(
+            "sqlite://{}",
+            backup_db.to_string_lossy().replace('\\', "/")
+        );
+        let check_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&backup_url)
+            .await
+            .expect("open backup db");
+        let title: String = sqlx::query_scalar("SELECT title FROM series WHERE slug = 'demo'")
+            .fetch_one(&check_pool)
+            .await
+            .expect("read backed up row");
+        assert_eq!(title, "Демо");
+
+        check_pool.close().await;
+        pool.close().await;
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

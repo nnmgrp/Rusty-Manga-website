@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     //   cargo run -- import <slug> <num> <folder> [title]
     //   cargo run -- set-role <username> <user|mod|admin>
     //   cargo run -- rebuild-thumbs [--force]
+    //   cargo run -- backup [output_path]
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("import") => return cli::run_import(&pool, &cfg.media_dir, &args[1..]).await,
@@ -56,6 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("rebuild-thumbs") => {
             return cli::run_rebuild_thumbs(&pool, &cfg.media_dir, &args[1..]).await;
         }
+        Some("backup") => return cli::run_backup(&pool, &args[1..]).await,
         _ => {}
     }
 
