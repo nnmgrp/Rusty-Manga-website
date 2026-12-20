@@ -9,6 +9,7 @@ pub mod reader_api;
 pub mod user_api;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use askama::Template;
@@ -34,11 +35,25 @@ pub struct AppState {
     pub public_base_url: String,
     pub rate_limiter: AuthRateLimiter,
     pub banner: Arc<RwLock<Option<SiteBanner>>>,
+    pub forum_enabled: Arc<AtomicBool>,
 }
 
 impl AppState {
     pub fn active_banner(&self) -> Option<SiteBanner> {
         self.banner.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn is_forum_enabled(&self) -> bool {
+        self.forum_enabled.load(Ordering::Relaxed)
+    }
+
+    pub async fn refresh_forum_enabled(&self) {
+        let val = crate::db::get_setting(&self.pool, "forum_enabled", "1").await;
+        let enabled = !matches!(
+            val.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        );
+        self.forum_enabled.store(enabled, Ordering::Relaxed);
     }
 
     pub async fn refresh_banner(&self) {

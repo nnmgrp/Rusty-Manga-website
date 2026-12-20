@@ -12,6 +12,8 @@ use zip::ZipArchive;
 pub const WEBP_LOSSY_QUALITY: u8 = 90;
 pub const AVATAR_SIZE: u32 = 512;
 pub const MAX_AVATAR_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_FORUM_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_FORUM_IMAGE_DIM: u32 = 1600;
 const MAX_AVATAR_DECODE_DIM: u32 = 16_384;
 const MAX_AVATAR_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_WEBP_DIM: u32 = 16_383;
@@ -279,6 +281,67 @@ pub fn delete_user_avatar_file(media_dir: &Path, avatar_url: &str) {
     if let Some(rel) = crate::thumbs::safe_media_rel(clean) {
         let _ = fs::remove_file(media_dir.join(rel));
     }
+}
+
+/// Декодирует вложение форума, вписывает в `1600×1600` без апскейла и кодирует в lossy WebP.
+pub fn encode_forum_image_to_webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.is_empty() {
+        return Err("Файл изображения пуст".to_string());
+    }
+    if bytes.len() > MAX_FORUM_IMAGE_BYTES {
+        return Err("Изображение слишком большое (максимум 25 МБ)".to_string());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_PAGE_DECODE_DIM);
+    limits.max_image_height = Some(MAX_PAGE_DECODE_DIM);
+    limits.max_alloc = Some(MAX_PAGE_DECODE_ALLOC_BYTES);
+
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Не удалось определить формат изображения: {e}"))?;
+    if reader.format().is_none() {
+        return Err("Неподдерживаемый или повреждённый формат изображения".to_string());
+    }
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .map_err(|e| format!("Не удалось декодировать изображение: {e}"))?;
+    let (w, h) = (decoded.width(), decoded.height());
+    if w == 0 || h == 0 {
+        return Err("Изображение имеет нулевые размеры".to_string());
+    }
+    let prepared = if w > MAX_FORUM_IMAGE_DIM || h > MAX_FORUM_IMAGE_DIM {
+        let scale =
+            (MAX_FORUM_IMAGE_DIM as f64 / w as f64).min(MAX_FORUM_IMAGE_DIM as f64 / h as f64);
+        let tw = ((w as f64 * scale).round() as u32).clamp(1, MAX_FORUM_IMAGE_DIM);
+        let th = ((h as f64 * scale).round() as u32).clamp(1, MAX_FORUM_IMAGE_DIM);
+        decoded.resize_exact(tw, th, FilterType::Lanczos3)
+    } else {
+        decoded
+    };
+    encode_image_to_lossy_webp(&prepared, (bytes.len() / 2).max(8192))
+}
+
+/// Атомарно сохраняет картинку форума в `media_dir/forum/{prefix}-{id}-{nonce}.webp` и возвращает относительный путь `forum/...`.
+pub fn save_forum_image(
+    media_dir: &Path,
+    prefix: &str,
+    id: i64,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let webp = encode_forum_image_to_webp(bytes)?;
+    let dir = media_dir.join("forum");
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку forum: {e}"))?;
+    let nonce = crate::auth::random_hex(4);
+    let rel = format!("forum/{prefix}-{id}-{nonce}.webp");
+    let target = media_dir.join(&rel);
+    let tmp = media_dir.join(format!("{rel}.tmp"));
+    fs::write(&tmp, &webp).map_err(|e| format!("Не удалось записать изображение форума: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Не удалось сохранить изображение форума: {err}"));
+    }
+    Ok(rel)
 }
 
 pub struct RawUploadFile {

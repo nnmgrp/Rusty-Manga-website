@@ -112,8 +112,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         public_base_url: cfg.public_base_url.clone(),
         rate_limiter: auth::AuthRateLimiter::default(),
         banner: std::sync::Arc::default(),
+        forum_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
     };
     state.refresh_banner().await;
+    state.refresh_forum_enabled().await;
 
     let upload_routes = Router::new()
         .route("/admin/series", post(routes::admin::create_series))
@@ -218,6 +220,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/admin/settings/registration",
             post(routes::admin::update_registration_settings),
+        )
+        .route(
+            "/admin/settings/flags",
+            post(routes::admin::update_site_flags),
+        )
+        .route(
+            "/admin/forum/categories",
+            post(routes::admin::create_forum_category),
+        )
+        .route(
+            "/admin/forum/categories/{id}/update",
+            post(routes::admin::update_forum_category),
+        )
+        .route(
+            "/admin/forum/categories/{id}/delete",
+            post(routes::admin::delete_forum_category),
         )
         .route(
             "/admin/settings/about",

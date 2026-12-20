@@ -114,7 +114,7 @@ pub async fn news_page(
     };
 
     HtmlTemplate(NewsTemplate {
-        nav: NavContext::new("news", user.as_ref()).with_banner(state.active_banner()),
+        nav: NavContext::new("news", user.as_ref()).with_state(&state),
         active_kind,
         about_text,
         items,
@@ -151,7 +151,7 @@ pub struct CsrfForm {
 }
 
 fn redirect_admin_err(msg: &str) -> Response {
-    Redirect::to(&format!("/admin?err={}", url_encode(msg))).into_response()
+    Redirect::to(&format!("/admin?tab=news&err={}", url_encode(msg))).into_response()
 }
 
 /// POST /admin/settings/about
@@ -176,7 +176,7 @@ pub async fn update_about_submit(
         tracing::error!("Не удалось обновить site_about: {err}");
         return redirect_admin_err(&format!("Не удалось сохранить описание сайта: {err}"));
     }
-    Redirect::to("/admin?ok=about").into_response()
+    Redirect::to("/admin?tab=news&ok=about").into_response()
 }
 
 /// POST /admin/announcements
@@ -224,7 +224,7 @@ pub async fn create_announcement(
         return redirect_admin_err(&format!("Не удалось создать запись: {err}"));
     }
     state.refresh_banner().await;
-    Redirect::to("/admin?ok=announcement").into_response()
+    Redirect::to("/admin?tab=news&ok=announcement").into_response()
 }
 
 /// POST /admin/announcements/{id}/toggle
@@ -248,7 +248,7 @@ pub async fn toggle_announcement(
     .execute(&state.pool)
     .await;
     state.refresh_banner().await;
-    Redirect::to("/admin?ok=status").into_response()
+    Redirect::to("/admin?tab=news&ok=status").into_response()
 }
 
 /// POST /admin/announcements/{id}/delete
@@ -270,5 +270,5 @@ pub async fn delete_announcement(
         .execute(&state.pool)
         .await;
     state.refresh_banner().await;
-    Redirect::to("/admin?ok=deleted").into_response()
+    Redirect::to("/admin?tab=news&ok=deleted").into_response()
 }

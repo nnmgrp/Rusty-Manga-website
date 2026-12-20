@@ -298,7 +298,7 @@ pub async fn profile_page(
     };
 
     HtmlTemplate(ProfileTemplate {
-        nav: NavContext::new("profile", viewer.as_ref()).with_banner(state.active_banner()),
+        nav: NavContext::new("profile", viewer.as_ref()).with_state(&state),
         username: target.username.clone(),
         initial: initial_char(&display_name),
         display_name,
@@ -537,7 +537,7 @@ pub async fn feed_page(
 
     let unread_count = user.unread_notifications;
     HtmlTemplate(FeedTemplate {
-        nav: NavContext::new("feed", Some(&user)).with_banner(state.active_banner()),
+        nav: NavContext::new("feed", Some(&user)).with_state(&state),
         items,
         unread_count,
     })

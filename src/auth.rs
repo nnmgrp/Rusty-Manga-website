@@ -234,6 +234,7 @@ pub struct NavContext {
     pub csrf_token: String,
     pub unread_notifications: i64,
     pub banner: Option<SiteBanner>,
+    pub forum_enabled: bool,
 }
 
 impl NavContext {
@@ -251,6 +252,7 @@ impl NavContext {
                 csrf_token: u.csrf_token.clone(),
                 unread_notifications: u.unread_notifications,
                 banner: None,
+                forum_enabled: true,
             },
             None => Self {
                 active,
@@ -264,12 +266,14 @@ impl NavContext {
                 csrf_token: String::new(),
                 unread_notifications: 0,
                 banner: None,
+                forum_enabled: true,
             },
         }
     }
 
-    pub fn with_banner(mut self, banner: Option<SiteBanner>) -> Self {
-        self.banner = banner;
+    pub fn with_state(mut self, state: &AppState) -> Self {
+        self.banner = state.active_banner();
+        self.forum_enabled = state.is_forum_enabled();
         self
     }
 }

@@ -224,6 +224,16 @@ pub async fn check_media(
         sqlx::query_scalar("SELECT avatar_url FROM users WHERE TRIM(avatar_url) != ''")
             .fetch_all(pool)
             .await?;
+    let forum_topic_imgs: Vec<String> =
+        sqlx::query_scalar("SELECT image_path FROM forum_topics WHERE TRIM(image_path) != ''")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    let forum_post_imgs: Vec<String> =
+        sqlx::query_scalar("SELECT image_path FROM forum_posts WHERE TRIM(image_path) != ''")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
     let mut required = BTreeSet::new();
     let mut allowed = HashSet::new();
@@ -243,7 +253,11 @@ pub async fn check_media(
             }
         }
     }
-    for raw in pages {
+    for raw in pages
+        .into_iter()
+        .chain(forum_topic_imgs)
+        .chain(forum_post_imgs)
+    {
         match thumbs::safe_media_rel(&raw) {
             Some(rel) => {
                 allowed.insert(rel.clone());

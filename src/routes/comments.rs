@@ -1018,6 +1018,7 @@ mod tests {
             public_base_url: String::new(),
             rate_limiter: crate::auth::AuthRateLimiter::default(),
             banner: std::sync::Arc::default(),
+            forum_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 

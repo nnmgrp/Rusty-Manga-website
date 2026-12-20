@@ -50,11 +50,52 @@ fn forbidden_csrf() -> Response {
 #[derive(Deserialize, Default)]
 pub struct AdminQuery {
     #[serde(default)]
+    pub tab: String,
+    #[serde(default)]
     pub ok: String,
     #[serde(default)]
     pub err: String,
     #[serde(default)]
     pub msg: String,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AdminForumCategoryRow {
+    pub id: i64,
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub sort_order: i64,
+    pub locked: bool,
+    pub topic_count: i64,
+}
+
+#[derive(Deserialize)]
+pub struct SiteFlagsForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub forum_enabled: Option<String>,
+    #[serde(default)]
+    pub teams_enabled: Option<String>,
+    #[serde(default)]
+    pub allow_user_team_creation: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct ForumCategoryForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub sort_order: String,
+    #[serde(default)]
+    pub locked: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -132,6 +173,7 @@ impl InviteRow {
 #[template(path = "admin.html")]
 struct AdminTemplate {
     nav: NavContext,
+    active_tab: &'static str,
     notice_ok: String,
     notice_err: String,
     series: Vec<AdminSeriesView>,
@@ -139,6 +181,10 @@ struct AdminTemplate {
     invites: Vec<InviteRow>,
     site_about: String,
     announcements: Vec<AnnouncementRow>,
+    forum_enabled: bool,
+    teams_enabled: bool,
+    allow_user_team_creation: bool,
+    forum_categories: Vec<AdminForumCategoryRow>,
 }
 
 pub async fn admin_page(
@@ -193,12 +239,24 @@ pub async fn admin_page(
         });
     }
 
+    let active_tab = match q.tab.trim().to_ascii_lowercase().as_str() {
+        "media" => "media",
+        "news" => "news",
+        "forum" => "forum",
+        "settings" => "settings",
+        _ => "content",
+    };
+
     let notice_ok = match q.ok.as_str() {
         "series" => "Тайтл создан.".to_string(),
         "chapter" => "Глава загружена и сжата в WebP.".to_string(),
         "status" => "Статус обновлён.".to_string(),
         "deleted" => "Удалено.".to_string(),
         "settings" => "Настройки регистрации обновлены.".to_string(),
+        "flags" => "Настройки разделов сайта сохранены.".to_string(),
+        "category" => "Категория форума создана.".to_string(),
+        "category_saved" => "Категория форума обновлена.".to_string(),
+        "category_deleted" => "Категория форума удалена.".to_string(),
         "about" => "Блок «О сайте» обновлён.".to_string(),
         "announcement" => "Запись опубликована.".to_string(),
         "invite" if !q.msg.is_empty() => q.msg,
@@ -211,6 +269,10 @@ pub async fn admin_page(
 
     let reg_mode = get_registration_mode(&state.pool).await;
     let site_about = get_setting(&state.pool, "site_about", "").await;
+    let forum_enabled = state.is_forum_enabled();
+    let teams_enabled = crate::db::get_setting(&state.pool, "teams_enabled", "0").await == "1";
+    let allow_user_team_creation =
+        crate::db::get_setting(&state.pool, "allow_user_team_creation", "0").await == "1";
     let invites = sqlx::query_as::<_, InviteRow>(
         "SELECT code, max_uses, uses, note, revoked_at, created_at
          FROM invite_codes
@@ -229,9 +291,19 @@ pub async fn admin_page(
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
+    let forum_categories = sqlx::query_as::<_, AdminForumCategoryRow>(
+        "SELECT c.id, c.slug, c.name, c.description, c.sort_order, c.locked,
+                (SELECT COUNT(*) FROM forum_topics t WHERE t.category_id = c.id AND t.deleted = 0) AS topic_count
+         FROM forum_categories c
+         ORDER BY c.sort_order ASC, c.id ASC",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
 
     HtmlTemplate(AdminTemplate {
-        nav: NavContext::new("admin", Some(&admin)).with_banner(state.active_banner()),
+        nav: NavContext::new("admin", Some(&admin)).with_state(&state),
+        active_tab,
         notice_ok,
         notice_err: q.err,
         series: series_views,
@@ -239,6 +311,10 @@ pub async fn admin_page(
         invites,
         site_about,
         announcements,
+        forum_enabled,
+        teams_enabled,
+        allow_user_team_creation,
+        forum_categories,
     })
     .into_response()
 }
@@ -536,7 +612,7 @@ pub async fn recompress_pages(
                 saved_mb
             );
             let encoded = url_encode(&msg);
-            Redirect::to(&format!("/admin?ok=recompress&msg={encoded}")).into_response()
+            Redirect::to(&format!("/admin?tab=media&ok=recompress&msg={encoded}")).into_response()
         }
         Err(err) => redirect_err(&err),
     }
@@ -1038,7 +1114,7 @@ pub async fn update_registration_settings(
     if let Err(err) = set_setting(&state.pool, "registration_mode", mode.as_str()).await {
         return redirect_err(&format!("Не удалось сохранить настройку: {err}"));
     }
-    Redirect::to("/admin?ok=settings").into_response()
+    Redirect::to("/admin?tab=settings&ok=settings").into_response()
 }
 
 pub async fn create_invite(
@@ -1088,7 +1164,11 @@ pub async fn create_invite(
         return redirect_err(&format!("Не удалось создать инвайт: {err}"));
     }
     let msg = format!("Инвайт создан: {code}");
-    Redirect::to(&format!("/admin?ok=invite&msg={}", url_encode(&msg))).into_response()
+    Redirect::to(&format!(
+        "/admin?tab=settings&ok=invite&msg={}",
+        url_encode(&msg)
+    ))
+    .into_response()
 }
 
 pub async fn revoke_invite(
@@ -1112,7 +1192,167 @@ pub async fn revoke_invite(
     .bind(code.trim())
     .execute(&state.pool)
     .await;
-    Redirect::to("/admin?ok=invite_revoked").into_response()
+    Redirect::to("/admin?tab=settings&ok=invite_revoked").into_response()
+}
+
+pub async fn update_site_flags(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<SiteFlagsForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let forum_val = if form.forum_enabled.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let teams_val = if form.teams_enabled.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let team_create_val = if form.allow_user_team_creation.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let _ = set_setting(&state.pool, "forum_enabled", forum_val).await;
+    let _ = set_setting(&state.pool, "teams_enabled", teams_val).await;
+    let _ = set_setting(&state.pool, "allow_user_team_creation", team_create_val).await;
+    state.refresh_forum_enabled().await;
+    Redirect::to("/admin?tab=settings&ok=flags").into_response()
+}
+
+pub async fn create_forum_category(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<ForumCategoryForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let name = form.name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Redirect::to(&format!(
+            "/admin?tab=forum&err={}",
+            url_encode("Название категории: 1–64 символа")
+        ))
+        .into_response();
+    }
+    let raw_slug = if form.slug.trim().is_empty() {
+        media::slugify(name)
+    } else {
+        media::slugify(&form.slug)
+    };
+    let slug = if raw_slug.is_empty() {
+        format!("cat-{}", random_hex(3))
+    } else {
+        raw_slug
+    };
+    let description: String = form.description.trim().chars().take(240).collect();
+    let sort_order = form.sort_order.trim().parse::<i64>().unwrap_or(0);
+    let locked = if form.locked.is_some() { 1i64 } else { 0i64 };
+
+    if let Err(err) = sqlx::query(
+        "INSERT INTO forum_categories (slug, name, description, sort_order, locked)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&slug)
+    .bind(name)
+    .bind(&description)
+    .bind(sort_order)
+    .bind(locked)
+    .execute(&state.pool)
+    .await
+    {
+        return Redirect::to(&format!(
+            "/admin?tab=forum&err={}",
+            url_encode(&format!("Не удалось создать категорию: {err}"))
+        ))
+        .into_response();
+    }
+    Redirect::to("/admin?tab=forum&ok=category").into_response()
+}
+
+pub async fn update_forum_category(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(id): Path<i64>,
+    Form(form): Form<ForumCategoryForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let name = form.name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Redirect::to(&format!(
+            "/admin?tab=forum&err={}",
+            url_encode("Название категории: 1–64 символа")
+        ))
+        .into_response();
+    }
+    let description: String = form.description.trim().chars().take(240).collect();
+    let sort_order = form.sort_order.trim().parse::<i64>().unwrap_or(0);
+    let locked = if form.locked.is_some() { 1i64 } else { 0i64 };
+    let _ = sqlx::query(
+        "UPDATE forum_categories
+         SET name = ?, description = ?, sort_order = ?, locked = ?
+         WHERE id = ?",
+    )
+    .bind(name)
+    .bind(&description)
+    .bind(sort_order)
+    .bind(locked)
+    .bind(id)
+    .execute(&state.pool)
+    .await;
+    Redirect::to("/admin?tab=forum&ok=category_saved").into_response()
+}
+
+pub async fn delete_forum_category(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(id): Path<i64>,
+    Form(form): Form<AdminCsrfForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM forum_topics WHERE category_id = ?")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+    if count > 0 {
+        return Redirect::to(&format!(
+            "/admin?tab=forum&err={}",
+            url_encode("В категории есть темы — сначала удалите их или закройте категорию")
+        ))
+        .into_response();
+    }
+    let _ = sqlx::query("DELETE FROM forum_categories WHERE id = ?")
+        .bind(id)
+        .execute(&state.pool)
+        .await;
+    Redirect::to("/admin?tab=forum&ok=category_deleted").into_response()
 }
 
 fn redirect_err_to(back: &str, msg: &str) -> Response {

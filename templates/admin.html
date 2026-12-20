@@ -3,12 +3,20 @@
 {% block content %}
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="topbar-title">Админка · управление тайтлами и главами</div>
+    <div class="topbar-title">Админка · управление сайтом</div>
   </div>
 </header>
 
 <div class="page-container">
   <div class="page-body">
+    <nav class="tabs-bar admin-tabs" aria-label="Разделы админки">
+      <a href="/admin?tab=content" class="tab-btn {% if active_tab == "content" %}active{% endif %}">Контент</a>
+      <a href="/admin?tab=media" class="tab-btn {% if active_tab == "media" %}active{% endif %}">Медиа</a>
+      <a href="/admin?tab=news" class="tab-btn {% if active_tab == "news" %}active{% endif %}">Новости</a>
+      <a href="/admin?tab=forum" class="tab-btn {% if active_tab == "forum" %}active{% endif %}">Форум</a>
+      <a href="/admin?tab=settings" class="tab-btn {% if active_tab == "settings" %}active{% endif %}">Настройки сайта</a>
+    </nav>
+
     {% if !notice_ok.is_empty() %}
       <div class="notice ok">{{ notice_ok }}</div>
     {% endif %}
@@ -16,306 +24,159 @@
       <div class="notice err">{{ notice_err }}</div>
     {% endif %}
 
-    <div class="admin-grid">
-      <section class="admin-card">
-        <h2>Новый тайтл</h2>
-        <form method="post" action="/admin/series" enctype="multipart/form-data" class="admin-form">
-          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <label class="field">
-            <span>Название *</span>
-            <input type="text" name="title" required placeholder="Хидзуки-сан из полицейского участка…">
-          </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Slug (опционально)</span>
-              <input type="text" name="slug" placeholder="сгенерируется сам">
-            </label>
-            <label class="field">
-              <span>Год</span>
-              <input type="number" name="year" min="1900" max="2100" placeholder="2026">
-            </label>
-          </div>
-          <label class="field">
-            <span>Оригинальное / альт. названия</span>
-            <input type="text" name="alt_titles" placeholder="Hizuki of the Ginza Patrol">
-          </label>
-          <div class="field-row">
-            <label class="field">
-              <span>Формат</span>
-              <select name="format">
-                <option value="manga">Манга</option>
-                <option value="manhwa">Манхва</option>
-                <option value="comic">Комикс</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Направление чтения</span>
-              <select name="reading_direction">
-                <option value="">По формату (RTL для манги)</option>
-                <option value="rtl">RTL · справа налево</option>
-                <option value="ltr">LTR · слева направо</option>
-              </select>
-            </label>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span>Статус</span>
-              <select name="status">
-                <option value="ongoing">Онгоинг</option>
-                <option value="completed">Завершён</option>
-                <option value="hiatus">Пауза</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Возрастная метка</span>
-              <input type="text" name="age_rating" placeholder="16+ / 18+">
-            </label>
-          </div>
-          <div class="field-row">
-            <label class="field">
-              <span>Автор</span>
-              <input type="text" name="author" placeholder="Имя автора">
-            </label>
-            <label class="field">
-              <span>Страна</span>
-              <input type="text" name="country" value="Япония">
-            </label>
-          </div>
-          <label class="field">
-            <span>Жанры (через запятую)</span>
-            <input type="text" name="genres" placeholder="история, драма, детектив">
-          </label>
-          <label class="field">
-            <span>Описание</span>
-            <textarea name="description" rows="3" placeholder="Краткое описание…"></textarea>
-          </label>
-          <label class="field">
-            <span>Обложка (jpg / png / webp / gif)</span>
-            <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif">
-          </label>
-          <button type="submit" class="btn-primary">Создать тайтл</button>
-        </form>
-      </section>
-
-      <section class="admin-card">
-        <h2>Загрузить главу</h2>
-        {% if series.is_empty() %}
-          <p class="setting-desc">Сначала создайте хотя бы один тайтл слева.</p>
-        {% else %}
-          <form method="post" action="/admin/chapters" enctype="multipart/form-data" class="admin-form">
+    {% if active_tab == "content" %}
+      <div class="admin-grid">
+        <section class="admin-card">
+          <h2>Новый тайтл</h2>
+          <form method="post" action="/admin/series" enctype="multipart/form-data" class="admin-form">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
             <label class="field">
-              <span>Тайтл *</span>
-              <select name="series_id" required>
-                {% for s in series %}
-                  <option value="{{ s.id }}">{{ s.title }} ({{ s.slug }})</option>
-                {% endfor %}
-              </select>
+              <span>Название *</span>
+              <input type="text" name="title" required placeholder="Хидзуки-сан из полицейского участка…">
             </label>
             <div class="field-row">
               <label class="field">
-                <span>Номер главы *</span>
-                <input type="text" name="number" required placeholder="1 или 12.5">
+                <span>Slug (опционально)</span>
+                <input type="text" name="slug" placeholder="сгенерируется сам">
               </label>
               <label class="field">
-                <span>Статус</span>
-                <select name="status">
-                  <option value="published">Опубликовано</option>
-                  <option value="draft">Черновик</option>
+                <span>Год</span>
+                <input type="number" name="year" min="1900" max="2100" placeholder="2026">
+              </label>
+            </div>
+            <label class="field">
+              <span>Оригинальное / альт. названия</span>
+              <input type="text" name="alt_titles" placeholder="Hizuki of the Ginza Patrol">
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>Формат</span>
+                <select name="format">
+                  <option value="manga">Манга</option>
+                  <option value="manhwa">Манхва</option>
+                  <option value="comic">Комикс</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Направление чтения</span>
+                <select name="reading_direction">
+                  <option value="">По формату (RTL для манги)</option>
+                  <option value="rtl">RTL · справа налево</option>
+                  <option value="ltr">LTR · слева направо</option>
                 </select>
               </label>
             </div>
-            <label class="field">
-              <span>Название главы</span>
-              <input type="text" name="title" placeholder="Дежурство в переулке">
-            </label>
             <div class="field-row">
               <label class="field">
-                <span>Подпись (опционально)</span>
-                <input type="text" name="label" placeholder="Глава 1">
+                <span>Статус</span>
+                <select name="status">
+                  <option value="ongoing">Онгоинг</option>
+                  <option value="completed">Завершён</option>
+                  <option value="hiatus">Пауза</option>
+                </select>
               </label>
               <label class="field">
-                <span>Переводчик</span>
-                <input type="text" name="translator" placeholder="Команда">
+                <span>Возрастная метка</span>
+                <input type="text" name="age_rating" placeholder="16+ / 18+">
+              </label>
+            </div>
+            <div class="field-row">
+              <label class="field">
+                <span>Автор</span>
+                <input type="text" name="author" placeholder="Имя автора">
+              </label>
+              <label class="field">
+                <span>Страна</span>
+                <input type="text" name="country" value="Япония">
               </label>
             </div>
             <label class="field">
-              <span>Архив .cbz / .zip</span>
-              <input type="file" name="archive" accept=".cbz,.zip">
+              <span>Жанры (через запятую)</span>
+              <input type="text" name="genres" placeholder="история, драма, детектив">
             </label>
             <label class="field">
-              <span>Или выберите несколько изображений (сортировка натуральная: 2.jpg до 10.jpg)</span>
-              <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif">
+              <span>Описание</span>
+              <textarea name="description" rows="3" placeholder="Краткое описание…"></textarea>
             </label>
             <label class="field">
-              <span>Сжатие страниц (строго WebP)</span>
-              <select name="compression_preset">
-                <option value="standard" selected>1200×1706 — обычная манга</option>
-                <option value="detailed">2000×3000 — детальная манга</option>
-                <option value="ultra">3500×4000 — сверхдетальная манга</option>
-              </select>
+              <span>Обложка (jpg / png / webp / gif)</span>
+              <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif">
             </label>
-            <button type="submit" class="btn-primary">Загрузить главу</button>
+            <button type="submit" class="btn-primary">Создать тайтл</button>
           </form>
-        {% endif %}
-      </section>
-    </div>
+        </section>
 
-    <section class="admin-card" style="margin-top:24px">
-      <h2>Регистрация и инвайт-коды</h2>
-      <div class="admin-grid" style="gap:20px">
-        <form method="post" action="/admin/settings/registration" class="admin-form">
-          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <label class="field">
-            <span>Режим регистрации</span>
-            <select name="registration_mode">
-              <option value="open" {% if registration_mode == "open" %}selected{% endif %}>Открытая (сразу вход)</option>
-              <option value="approval" {% if registration_mode == "approval" %}selected{% endif %}>Подтверждение модератором</option>
-              <option value="invite" {% if registration_mode == "invite" %}selected{% endif %}>По инвайт-кодам</option>
-              <option value="closed" {% if registration_mode == "closed" %}selected{% endif %}>Закрытая</option>
-            </select>
-          </label>
-          <button type="submit" class="btn-secondary" style="height:38px">Сохранить режим</button>
-        </form>
-
-        <form method="post" action="/admin/invites" class="admin-form">
-          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <div class="field-row">
-            <label class="field">
-              <span>Лимит использований</span>
-              <input type="number" name="max_uses" min="1" max="100" value="1">
-            </label>
-            <label class="field">
-              <span>Свой код (опционально)</span>
-              <input type="text" name="custom_code" maxlength="32" placeholder="сгенерируется сам">
-            </label>
-          </div>
-          <label class="field">
-            <span>Заметка</span>
-            <input type="text" name="note" maxlength="120" placeholder="Для друга / команды">
-          </label>
-          <button type="submit" class="btn-primary">Создать инвайт</button>
-        </form>
+        <section class="admin-card">
+          <h2>Загрузить главу</h2>
+          {% if series.is_empty() %}
+            <p class="setting-desc">Сначала создайте хотя бы один тайтл слева.</p>
+          {% else %}
+            <form method="post" action="/admin/chapters" enctype="multipart/form-data" class="admin-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <label class="field">
+                <span>Тайтл *</span>
+                <select name="series_id" required>
+                  {% for s in series %}
+                    <option value="{{ s.id }}">{{ s.title }} ({{ s.slug }})</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Номер главы *</span>
+                  <input type="text" name="number" required placeholder="1 или 12.5">
+                </label>
+                <label class="field">
+                  <span>Статус</span>
+                  <select name="status">
+                    <option value="published">Опубликовано</option>
+                    <option value="draft">Черновик</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                <span>Название главы</span>
+                <input type="text" name="title" placeholder="Дежурство в переулке">
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Подпись (опционально)</span>
+                  <input type="text" name="label" placeholder="Глава 1">
+                </label>
+                <label class="field">
+                  <span>Переводчик</span>
+                  <input type="text" name="translator" placeholder="Команда">
+                </label>
+              </div>
+              <label class="field">
+                <span>Архив .cbz / .zip</span>
+                <input type="file" name="archive" accept=".cbz,.zip">
+              </label>
+              <label class="field">
+                <span>Или выберите несколько изображений (сортировка натуральная: 2.jpg до 10.jpg)</span>
+                <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif">
+              </label>
+              <label class="field">
+                <span>Сжатие страниц (строго WebP)</span>
+                <select name="compression_preset">
+                  <option value="standard" selected>1200×1706 — обычная манга</option>
+                  <option value="detailed">2000×3000 — детальная манга</option>
+                  <option value="ultra">3500×4000 — сверхдетальная манга</option>
+                </select>
+              </label>
+              <button type="submit" class="btn-primary">Загрузить главу</button>
+            </form>
+          {% endif %}
+        </section>
       </div>
 
-      {% if !invites.is_empty() %}
-        <div class="chapter-list" style="margin-top:16px">
-          {% for inv in invites %}
-            <div class="chapter-row">
-              <div class="chapter-main">
-                <span class="chapter-name">
-                  <code>{{ inv.code }}</code>
-                  {% if inv.is_revoked() %}<span class="draft-badge">Отозван</span>
-                  {% else if inv.is_exhausted() %}<span class="draft-badge">Исчерпан</span>{% endif %}
-                </span>
-                <span class="chapter-meta">{{ inv.uses }} / {{ inv.max_uses }} · {{ inv.created_short() }}{% if !inv.note.is_empty() %} · {{ inv.note }}{% endif %}</span>
-              </div>
-              {% if !inv.is_revoked() %}
-                <form method="post" action="/admin/invites/{{ inv.code }}/revoke">
-                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                  <button type="submit" class="text-btn danger">Отозвать</button>
-                </form>
-              {% endif %}
-            </div>
-          {% endfor %}
-        </div>
-      {% endif %}
-    </section>
-
-    <section class="admin-card" style="margin-top:24px">
-      <h2>Плашка о сайте, анонсы и обновления</h2>
-      <div class="admin-grid" style="gap:20px">
-        <form method="post" action="/admin/settings/about" class="admin-form">
-          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <label class="field">
-            <span>Текст блока «О сайте» (страница /news, до 2000 символов)</span>
-            <textarea name="site_about" rows="5" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
-          </label>
-          <button type="submit" class="btn-secondary" style="height:38px">Сохранить «О сайте»</button>
-        </form>
-
-        <form method="post" action="/admin/announcements" class="admin-form">
-          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <div class="field-row">
-            <label class="field">
-              <span>Тип записи</span>
-              <select name="kind">
-                <option value="announcement">Анонс (/news)</option>
-                <option value="changelog">Обновление (/news)</option>
-                <option value="banner">Верхняя плашка (на всех страницах)</option>
-              </select>
-            </label>
-            <label class="auth-remember" style="align-self:flex-end;height:38px">
-              <input type="checkbox" name="pinned" value="1">
-              <span>Закрепить</span>
-            </label>
-          </div>
-          <label class="field">
-            <span>Заголовок *</span>
-            <input type="text" name="title" required maxlength="140" placeholder="Обновление читалки или важный анонс">
-          </label>
-          <label class="field">
-            <span>Текст</span>
-            <textarea name="body" rows="3" maxlength="2000" placeholder="Подробности…"></textarea>
-          </label>
-          <button type="submit" class="btn-primary">Опубликовать</button>
-        </form>
-      </div>
-
-      {% if !announcements.is_empty() %}
-        <div class="chapter-list" style="margin-top:16px">
-          {% for a in announcements %}
-            <div class="chapter-row">
-              <div class="chapter-main">
-                <span class="chapter-name">
-                  <span class="draft-badge">{{ a.kind_label() }}</span>
-                  {{ a.title }}
-                  {% if a.pinned %}<span class="draft-badge">Закреплено</span>{% endif %}
-                  {% if !a.active %}<span class="draft-badge">Скрыто</span>{% endif %}
-                </span>
-                <span class="chapter-meta">{{ a.created_short() }}{% if !a.body.is_empty() %} · {{ a.body }}{% endif %}</span>
-              </div>
-              <form method="post" action="/admin/announcements/{{ a.id }}/toggle">
-                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <button type="submit" class="text-btn">{% if a.active %}Скрыть{% else %}Показать{% endif %}</button>
-              </form>
-              <form method="post" action="/admin/announcements/{{ a.id }}/delete" onsubmit="return confirm('Удалить эту запись?')">
-                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <button type="submit" class="text-btn danger">Удалить</button>
-              </form>
-            </div>
-          {% endfor %}
-        </div>
-      {% endif %}
-    </section>
-
-    {% if !series.is_empty() %}
-      <section class="admin-card" style="margin-top:24px">
-        <h2>Сжатие текущих страниц в WebP</h2>
-        <form method="post" action="/admin/recompress-pages" class="admin-form" onsubmit="return confirm('Пережать все ранее загруженные страницы в WebP по выбранному пресету?')">
-          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <div class="field-row">
-            <label class="field">
-              <span>Пресет масштабирования</span>
-              <select name="compression_preset">
-                <option value="standard" selected>1200×1706 — обычная манга</option>
-                <option value="detailed">2000×3000 — детальная манга</option>
-                <option value="ultra">3500×4000 — сверхдетальная манга</option>
-              </select>
-            </label>
-            <div class="field" style="justify-content:flex-end">
-              <button type="submit" class="btn-secondary" style="height:38px">Сжать все тайтлы</button>
-            </div>
-          </div>
-        </form>
-      </section>
-
-      <section class="admin-card" style="margin-top:24px">
-        <h2>Загруженные тайтлы и главы</h2>
-        <div class="admin-list">
-          {% for s in series %}
-            <div class="admin-series-block">
-<div class="admin-series-head">
+      {% if !series.is_empty() %}
+        <section class="admin-card" style="margin-top:24px">
+          <h2>Загруженные тайтлы и главы</h2>
+          <div class="admin-list">
+            {% for s in series %}
+              <div class="admin-series-block">
+                <div class="admin-series-head">
                   <div>
                     <a href="/manga/{{ s.slug }}" class="chapter-name">{{ s.title }}</a>
                     <span class="chapter-meta"> · /manga/{{ s.slug }} · {{ s.format_label }} · {{ s.reading_direction }}</span>
@@ -328,37 +189,296 @@
                     </form>
                   </div>
                 </div>
-              {% if s.chapters.is_empty() %}
-                <div class="chapter-meta" style="padding:6px 0">Глав нет</div>
-              {% else %}
-                <div class="chapter-list">
-                  {% for ch in s.chapters %}
-                    <div class="chapter-row">
-                      <a href="/read/{{ ch.id }}" class="chapter-main">
-                        <span class="chapter-name">
-                          {{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}
-                          {% if ch.is_draft %}<span class="draft-badge">Черновик</span>{% endif %}
-                        </span>
-                        <span class="chapter-meta">id={{ ch.id }} · {{ ch.page_count }} стр.</span>
-                      </a>
-                      <a href="/admin/chapters/{{ ch.id }}/edit" class="text-btn">Редактировать</a>
-                      <form method="post" action="/admin/chapters/{{ ch.id }}/toggle-status">
-                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                        <button type="submit" class="text-btn">
-                          {% if ch.is_draft %}Опубликовать{% else %}В черновик{% endif %}
-                        </button>
-                      </form>
-                      <form method="post" action="/admin/chapters/{{ ch.id }}/delete" onsubmit="return confirm('Удалить главу?')">
-                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                        <button type="submit" class="text-btn danger">Удалить</button>
-                      </form>
-                    </div>
-                  {% endfor %}
-                </div>
-              {% endif %}
+                {% if s.chapters.is_empty() %}
+                  <div class="chapter-meta" style="padding:6px 0">Глав нет</div>
+                {% else %}
+                  <div class="chapter-list">
+                    {% for ch in s.chapters %}
+                      <div class="chapter-row">
+                        <a href="/read/{{ ch.id }}" class="chapter-main">
+                          <span class="chapter-name">
+                            {{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}
+                            {% if ch.is_draft %}<span class="draft-badge">Черновик</span>{% endif %}
+                          </span>
+                          <span class="chapter-meta">id={{ ch.id }} · {{ ch.page_count }} стр.</span>
+                        </a>
+                        <a href="/admin/chapters/{{ ch.id }}/edit" class="text-btn">Редактировать</a>
+                        <form method="post" action="/admin/chapters/{{ ch.id }}/toggle-status">
+                          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                          <button type="submit" class="text-btn">
+                            {% if ch.is_draft %}Опубликовать{% else %}В черновик{% endif %}
+                          </button>
+                        </form>
+                        <form method="post" action="/admin/chapters/{{ ch.id }}/delete" onsubmit="return confirm('Удалить главу?')">
+                          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                          <button type="submit" class="text-btn danger">Удалить</button>
+                        </form>
+                      </div>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+    {% else if active_tab == "media" %}
+      <section class="admin-card">
+        <h2>Сжатие текущих страниц в WebP</h2>
+        {% if series.is_empty() %}
+          <p class="setting-desc">Тайтлы пока не загружены.</p>
+        {% else %}
+          <form method="post" action="/admin/recompress-pages" class="admin-form" onsubmit="return confirm('Пережать все ранее загруженные страницы в WebP по выбранному пресету?')">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="field-row">
+              <label class="field">
+                <span>Пресет масштабирования</span>
+                <select name="compression_preset">
+                  <option value="standard" selected>1200×1706 — обычная манга</option>
+                  <option value="detailed">2000×3000 — детальная манга</option>
+                  <option value="ultra">3500×4000 — сверхдетальная манга</option>
+                </select>
+              </label>
+              <div class="field" style="justify-content:flex-end">
+                <button type="submit" class="btn-secondary" style="height:38px">Сжать все тайтлы</button>
+              </div>
             </div>
-          {% endfor %}
+          </form>
+        {% endif %}
+      </section>
+    {% else if active_tab == "news" %}
+      <section class="admin-card">
+        <h2>Плашка о сайте, анонсы и обновления</h2>
+        <div class="admin-grid" style="gap:20px">
+          <form method="post" action="/admin/settings/about" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <label class="field">
+              <span>Текст блока «О сайте» (страница /news, до 2000 символов)</span>
+              <textarea name="site_about" rows="5" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
+            </label>
+            <button type="submit" class="btn-secondary" style="height:38px">Сохранить «О сайте»</button>
+          </form>
+
+          <form method="post" action="/admin/announcements" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="field-row">
+              <label class="field">
+                <span>Тип записи</span>
+                <select name="kind">
+                  <option value="announcement">Анонс (/news)</option>
+                  <option value="changelog">Обновление (/news)</option>
+                  <option value="banner">Верхняя плашка (на всех страницах)</option>
+                </select>
+              </label>
+              <label class="auth-remember" style="align-self:flex-end;height:38px">
+                <input type="checkbox" name="pinned" value="1">
+                <span>Закрепить</span>
+              </label>
+            </div>
+            <label class="field">
+              <span>Заголовок *</span>
+              <input type="text" name="title" required maxlength="140" placeholder="Обновление читалки или важный анонс">
+            </label>
+            <label class="field">
+              <span>Текст</span>
+              <textarea name="body" rows="3" maxlength="2000" placeholder="Подробности…"></textarea>
+            </label>
+            <button type="submit" class="btn-primary">Опубликовать</button>
+          </form>
         </div>
+
+        {% if !announcements.is_empty() %}
+          <div class="chapter-list" style="margin-top:16px">
+            {% for a in announcements %}
+              <div class="chapter-row">
+                <div class="chapter-main">
+                  <span class="chapter-name">
+                    <span class="draft-badge">{{ a.kind_label() }}</span>
+                    {{ a.title }}
+                    {% if a.pinned %}<span class="draft-badge">Закреплено</span>{% endif %}
+                    {% if !a.active %}<span class="draft-badge">Скрыто</span>{% endif %}
+                  </span>
+                  <span class="chapter-meta">{{ a.created_short() }}{% if !a.body.is_empty() %} · {{ a.body }}{% endif %}</span>
+                </div>
+                <form method="post" action="/admin/announcements/{{ a.id }}/toggle">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn">{% if a.active %}Скрыть{% else %}Показать{% endif %}</button>
+                </form>
+                <form method="post" action="/admin/announcements/{{ a.id }}/delete" onsubmit="return confirm('Удалить эту запись?')">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Удалить</button>
+                </form>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </section>
+    {% else if active_tab == "forum" %}
+      <div class="admin-grid">
+        <section class="admin-card">
+          <h2>Новая категория форума</h2>
+          <form method="post" action="/admin/forum/categories" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="field-row">
+              <label class="field">
+                <span>Название *</span>
+                <input type="text" name="name" required maxlength="64" placeholder="Обсуждение глав">
+              </label>
+              <label class="field">
+                <span>Slug (опционально)</span>
+                <input type="text" name="slug" maxlength="64" placeholder="сгенерируется сам">
+              </label>
+            </div>
+            <label class="field">
+              <span>Описание</span>
+              <input type="text" name="description" maxlength="240" placeholder="О чём эта категория">
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span>Порядок</span>
+                <input type="number" name="sort_order" value="0">
+              </label>
+              <label class="auth-remember" style="align-self:flex-end;height:38px">
+                <input type="checkbox" name="locked" value="1">
+                <span>Только модераторы</span>
+              </label>
+            </div>
+            <button type="submit" class="btn-primary">Создать категорию</button>
+          </form>
+        </section>
+
+        <section class="admin-card">
+          <h2>Категории ({{ forum_categories.len() }})</h2>
+          {% if forum_categories.is_empty() %}
+            <p class="setting-desc">Категорий пока нет.</p>
+          {% else %}
+            <div class="admin-list">
+              {% for cat in forum_categories %}
+                <div class="admin-series-block">
+                  <form method="post" action="/admin/forum/categories/{{ cat.id }}/update" class="admin-form">
+                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                    <div class="admin-series-head">
+                      <span class="chapter-meta"><code>{{ cat.slug }}</code> · тем: {{ cat.topic_count }}</span>
+                      {% if cat.locked %}<span class="draft-badge">Закрыта</span>{% endif %}
+                    </div>
+                    <div class="field-row">
+                      <label class="field">
+                        <span>Название</span>
+                        <input type="text" name="name" required maxlength="64" value="{{ cat.name }}">
+                      </label>
+                      <label class="field">
+                        <span>Порядок</span>
+                        <input type="number" name="sort_order" value="{{ cat.sort_order }}">
+                      </label>
+                    </div>
+                    <label class="field">
+                      <span>Описание</span>
+                      <input type="text" name="description" maxlength="240" value="{{ cat.description }}">
+                    </label>
+                    <div class="admin-series-head" style="margin-bottom:0">
+                      <label class="auth-remember">
+                        <input type="checkbox" name="locked" value="1" {% if cat.locked %}checked{% endif %}>
+                        <span>Только модераторы</span>
+                      </label>
+                      <div class="admin-series-actions">
+                        <button type="submit" class="btn-secondary" style="height:34px;padding:0 12px">Сохранить</button>
+                      </div>
+                    </div>
+                  </form>
+                  {% if cat.topic_count == 0 %}
+                    <form method="post" action="/admin/forum/categories/{{ cat.id }}/delete" style="margin-top:8px" onsubmit="return confirm('Удалить категорию «{{ cat.name }}»?')">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="text-btn danger">Удалить категорию</button>
+                    </form>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </section>
+      </div>
+    {% else %}
+      <section class="admin-card">
+        <h2>Разделы и возможности сайта</h2>
+        <form method="post" action="/admin/settings/flags" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <label class="auth-remember">
+            <input type="checkbox" name="forum_enabled" value="1" {% if forum_enabled %}checked{% endif %}>
+            <span>Включить форум (скрывает ссылку и закрывает раздел для пользователей, если выключено)</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="teams_enabled" value="1" {% if teams_enabled %}checked{% endif %}>
+            <span>Включить команды (подготовка к Этапу 5)</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="allow_user_team_creation" value="1" {% if allow_user_team_creation %}checked{% endif %}>
+            <span>Разрешить пользователям создавать команды (Этап 5)</span>
+          </label>
+          <div>
+            <button type="submit" class="btn-primary">Сохранить разделы</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="admin-card" style="margin-top:24px">
+        <h2>Регистрация и инвайт-коды</h2>
+        <div class="admin-grid" style="gap:20px">
+          <form method="post" action="/admin/settings/registration" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <label class="field">
+              <span>Режим регистрации</span>
+              <select name="registration_mode">
+                <option value="open" {% if registration_mode == "open" %}selected{% endif %}>Открытая (сразу вход)</option>
+                <option value="approval" {% if registration_mode == "approval" %}selected{% endif %}>Подтверждение модератором</option>
+                <option value="invite" {% if registration_mode == "invite" %}selected{% endif %}>По инвайт-кодам</option>
+                <option value="closed" {% if registration_mode == "closed" %}selected{% endif %}>Закрытая</option>
+              </select>
+            </label>
+            <button type="submit" class="btn-secondary" style="height:38px">Сохранить режим</button>
+          </form>
+
+          <form method="post" action="/admin/invites" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="field-row">
+              <label class="field">
+                <span>Лимит использований</span>
+                <input type="number" name="max_uses" min="1" max="100" value="1">
+              </label>
+              <label class="field">
+                <span>Свой код (опционально)</span>
+                <input type="text" name="custom_code" maxlength="32" placeholder="сгенерируется сам">
+              </label>
+            </div>
+            <label class="field">
+              <span>Заметка</span>
+              <input type="text" name="note" maxlength="120" placeholder="Для друга / команды">
+            </label>
+            <button type="submit" class="btn-primary">Создать инвайт</button>
+          </form>
+        </div>
+
+        {% if !invites.is_empty() %}
+          <div class="chapter-list" style="margin-top:16px">
+            {% for inv in invites %}
+              <div class="chapter-row">
+                <div class="chapter-main">
+                  <span class="chapter-name">
+                    <code>{{ inv.code }}</code>
+                    {% if inv.is_revoked() %}<span class="draft-badge">Отозван</span>
+                    {% else if inv.is_exhausted() %}<span class="draft-badge">Исчерпан</span>{% endif %}
+                  </span>
+                  <span class="chapter-meta">{{ inv.uses }} / {{ inv.max_uses }} · {{ inv.created_short() }}{% if !inv.note.is_empty() %} · {{ inv.note }}{% endif %}</span>
+                </div>
+                {% if !inv.is_revoked() %}
+                  <form method="post" action="/admin/invites/{{ inv.code }}/revoke">
+                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                    <button type="submit" class="text-btn danger">Отозвать</button>
+                  </form>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
       </section>
     {% endif %}
   </div>
