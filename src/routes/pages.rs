@@ -239,9 +239,27 @@ struct ReadTemplate {
     chapter_title: String,
     series_slug: String,
     series_title: String,
+    first_page_url: String,
     is_logged_in: bool,
     user_id: i64,
     csrf_token: String,
+}
+
+fn safe_media_preload_url(raw_path: &str) -> String {
+    let rel = raw_path.trim().trim_start_matches('/');
+    if rel.is_empty()
+        || rel.contains('\\')
+        || rel.contains(':')
+        || rel.contains('?')
+        || rel.contains('#')
+        || rel.bytes().any(|b| b.is_ascii_control())
+        || rel
+            .split('/')
+            .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return String::new();
+    }
+    format!("/media/{rel}")
 }
 
 pub async fn read_chapter(
@@ -250,8 +268,10 @@ pub async fn read_chapter(
     Path(chapter_id): Path<i64>,
 ) -> Response {
     let is_admin = user.as_ref().is_some_and(AuthUser::is_admin);
-    let row = sqlx::query_as::<_, (i64, f64, String, String, String, String, String)>(
-        "SELECT c.id, c.number, c.label, c.title, s.slug, s.title, c.status
+    let row = sqlx::query_as::<_, (i64, f64, String, String, String, String, String, String)>(
+        "SELECT c.id, c.number, c.label, c.title, s.slug, s.title, c.status,
+                COALESCE((SELECT p.file_path FROM chapter_pages p
+                          WHERE p.chapter_id = c.id ORDER BY p.page_index ASC LIMIT 1), '')
          FROM chapters c
          JOIN series s ON s.id = c.series_id
          WHERE c.id = ?",
@@ -261,7 +281,16 @@ pub async fn read_chapter(
     .await;
 
     match row {
-        Ok(Some((id, number, label, ch_title, series_slug, series_title, status))) => {
+        Ok(Some((
+            id,
+            number,
+            label,
+            ch_title,
+            series_slug,
+            series_title,
+            status,
+            first_page_path,
+        ))) => {
             if status != "published" && !is_admin {
                 return (StatusCode::NOT_FOUND, "Глава не найдена").into_response();
             }
@@ -270,6 +299,7 @@ pub async fn read_chapter(
             } else {
                 format!("Глава {}", format_chapter_number(number))
             };
+            let first_page_url = safe_media_preload_url(&first_page_path);
             let is_logged_in = user.is_some();
             let user_id = user.as_ref().map(|u| u.id).unwrap_or(0);
             let csrf_token = user
@@ -282,6 +312,7 @@ pub async fn read_chapter(
                 chapter_title: ch_title,
                 series_slug,
                 series_title,
+                first_page_url,
                 is_logged_in,
                 user_id,
                 csrf_token,
