@@ -32,6 +32,7 @@ struct ApiComment {
     moderated_at: String,
     created_at: String,
     updated_at: String,
+    page: Option<i64>,
 }
 
 #[derive(Debug, FromRow)]
@@ -51,6 +52,13 @@ struct CommentDbRow {
     likes: i64,
     liked_by_me: bool,
     pin_rank: i64,
+    page: Option<i64>,
+}
+
+#[derive(Debug, FromRow)]
+struct CommentCountRow {
+    page: Option<i64>,
+    count: i64,
 }
 
 impl CommentDbRow {
@@ -80,6 +88,7 @@ impl CommentDbRow {
             moderated_at: self.moderated_at,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            page: self.page,
         }
     }
 }
@@ -109,6 +118,14 @@ fn parse_cursor(raw: &str) -> Option<(i64, i64)> {
     let pin = pin_s.parse::<i64>().ok()?;
     let id = id_s.parse::<i64>().ok()?;
     ((pin == 0 || pin == 1) && id > 0).then_some((pin, id))
+}
+
+/// Строго парсит номер страницы: только целое >= 1 (без знака, пробелов и дробной части).
+fn parse_page_param(raw: &str) -> Option<i64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<i64>().ok().filter(|&page| page >= 1)
 }
 
 fn parse_json_i64(val: Option<&Value>) -> Option<i64> {
@@ -200,9 +217,11 @@ pub struct ListCommentsQuery {
     #[serde(default)]
     pub cursor: String,
     pub limit: Option<i64>,
+    #[serde(default)]
+    pub page: Option<String>,
 }
 
-/// GET /api/comments?chapter={id}&cursor={pin:id}&limit=20
+/// GET /api/comments?chapter={id}&page={n}&cursor={pin:id}&limit=20
 pub async fn list_comments(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
@@ -230,6 +249,19 @@ pub async fn list_comments(
                 );
             }
         }
+    };
+    let page_filter = match q.page.as_deref() {
+        None => None,
+        Some(raw) => match parse_page_param(raw) {
+            Some(page) => Some(page),
+            None => {
+                return api_err(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "Некорректный номер страницы",
+                );
+            }
+        },
     };
 
     // Черновики доступны только администратору — комментарии к ним не отдаются.
@@ -264,16 +296,19 @@ pub async fn list_comments(
                         c.updated_at,
                         (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) AS likes,
                         EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me,
-                        CASE WHEN c.pinned = 1 AND c.deleted = 0 AND c.hidden = 0 THEN 1 ELSE 0 END AS pin_rank
+                        CASE WHEN c.pinned = 1 AND c.deleted = 0 AND c.hidden = 0 THEN 1 ELSE 0 END AS pin_rank,
+                        c.page
                  FROM comments c
                  LEFT JOIN users u ON u.id = c.author_id
                  LEFT JOIN users hb ON hb.id = c.hidden_by
                  WHERE c.chapter_id = ?
+                   AND c.page IS ?
                  ORDER BY pin_rank DESC, c.id DESC
                  LIMIT ?",
             )
             .bind(viewer_id)
             .bind(chapter_id)
+            .bind(page_filter)
             .bind(fetch_limit)
             .fetch_all(&state.pool)
             .await
@@ -294,11 +329,13 @@ pub async fn list_comments(
                         c.updated_at,
                         (SELECT COUNT(*) FROM comment_likes cl WHERE cl.comment_id = c.id) AS likes,
                         EXISTS(SELECT 1 FROM comment_likes cl WHERE cl.comment_id = c.id AND cl.user_id = ?) AS liked_by_me,
-                        CASE WHEN c.pinned = 1 AND c.deleted = 0 AND c.hidden = 0 THEN 1 ELSE 0 END AS pin_rank
+                        CASE WHEN c.pinned = 1 AND c.deleted = 0 AND c.hidden = 0 THEN 1 ELSE 0 END AS pin_rank,
+                        c.page
                  FROM comments c
                  LEFT JOIN users u ON u.id = c.author_id
                  LEFT JOIN users hb ON hb.id = c.hidden_by
                  WHERE c.chapter_id = ?
+                   AND c.page IS ?
                    AND (
                      (CASE WHEN c.pinned = 1 AND c.deleted = 0 AND c.hidden = 0 THEN 1 ELSE 0 END) < ?
                      OR (
@@ -311,6 +348,7 @@ pub async fn list_comments(
             )
             .bind(viewer_id)
             .bind(chapter_id)
+            .bind(page_filter)
             .bind(c_pin)
             .bind(c_pin)
             .bind(c_id)
@@ -344,14 +382,50 @@ pub async fn list_comments(
 
     let items: Vec<ApiComment> = rows.into_iter().map(|r| r.into_api(can_moderate)).collect();
 
+    // Счётчики по страницам и главе — как в списке: удалённые не учитываем,
+    // скрытые отдаются обычным пользователям (заглушкой), поэтому учитываются.
+    let count_rows: Result<Vec<CommentCountRow>, _> = sqlx::query_as(
+        "SELECT page, COUNT(*) AS count
+         FROM comments
+         WHERE chapter_id = ? AND deleted = 0
+         GROUP BY page",
+    )
+    .bind(chapter_id)
+    .fetch_all(&state.pool)
+    .await;
+    let count_rows = match count_rows {
+        Ok(r) => r,
+        Err(err) => {
+            return api_err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "db_error",
+                &format!("Ошибка подсчёта комментариев: {err}"),
+            );
+        }
+    };
+
+    let mut page_counts = serde_json::Map::new();
+    let mut chapter_count: i64 = 0;
+    for row in count_rows {
+        match row.page {
+            Some(page) => {
+                page_counts.insert(page.to_string(), Value::from(row.count));
+            }
+            None => chapter_count = row.count,
+        }
+    }
+
     api_ok(json!({
         "items": items,
         "nextCursor": next_cursor,
-        "canModerate": can_moderate
+        "canModerate": can_moderate,
+        "supportsPages": true,
+        "pageCounts": page_counts,
+        "chapterCount": chapter_count
     }))
 }
 
-/// POST /api/comments { chapter, parentId?, text }
+/// POST /api/comments { chapter, parentId?, text, page? }
 pub async fn create_comment(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
@@ -385,6 +459,26 @@ pub async fn create_comment(
             "Не указан корректный ID главы",
         );
     };
+    let page = match body.get("page") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => match n.as_i64() {
+            Some(page) if page >= 1 => Some(page),
+            _ => {
+                return api_err(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "Некорректный номер страницы",
+                );
+            }
+        },
+        Some(_) => {
+            return api_err(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "Некорректный номер страницы",
+            );
+        }
+    };
     let text = match normalize_comment_text(body.get("text").and_then(Value::as_str).unwrap_or(""))
     {
         Ok(t) => t,
@@ -401,14 +495,31 @@ pub async fn create_comment(
         return api_err(StatusCode::NOT_FOUND, "not_found", "Глава не найдена");
     }
 
+    if let Some(page_num) = page {
+        let page_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM chapter_pages WHERE chapter_id = ?")
+                .bind(chapter_id)
+                .fetch_one(&state.pool)
+                .await
+                .unwrap_or(0);
+        if page_num > page_count {
+            return api_err(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "Некорректный номер страницы",
+            );
+        }
+    }
+
     let inserted: Result<(i64, String, String), _> = sqlx::query_as(
-        "INSERT INTO comments (chapter_id, author_id, text)
-         VALUES (?, ?, ?)
+        "INSERT INTO comments (chapter_id, author_id, text, page)
+         VALUES (?, ?, ?, ?)
          RETURNING id, created_at, updated_at",
     )
     .bind(chapter_id)
     .bind(user.id)
     .bind(&text)
+    .bind(page)
     .fetch_one(&state.pool)
     .await;
 
@@ -440,6 +551,7 @@ pub async fn create_comment(
         moderated_at: String::new(),
         created_at,
         updated_at,
+        page,
     };
 
     api_ok(json!({
@@ -796,4 +908,515 @@ pub async fn report_comment(
     }
 
     api_ok(json!({ "reported": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::State;
+    use axum::http::HeaderValue;
+    use serde_json::json;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn test_state() -> AppState {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("run migrations");
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role)
+             VALUES (1, 'alice', 'x', 'user'), (2, 'moder', 'x', 'mod')",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed users");
+        sqlx::query("INSERT INTO series (id, slug, title) VALUES (1, 'test', 'Test')")
+            .execute(&pool)
+            .await
+            .expect("seed series");
+        sqlx::query(
+            "INSERT INTO chapters (id, series_id, number, status)
+             VALUES (1, 1, 1, 'published')",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed chapter");
+        sqlx::query(
+            "INSERT INTO chapter_pages (chapter_id, page_index, file_path)
+             VALUES (1, 1, 'p1.jpg'), (1, 2, 'p2.jpg'), (1, 3, 'p3.jpg')",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed pages");
+        AppState {
+            pool,
+            media_dir: std::path::PathBuf::from("."),
+            cookie_secure: false,
+        }
+    }
+
+    fn test_user(id: i64, username: &str, role: &str) -> AuthUser {
+        AuthUser {
+            id,
+            username: username.to_string(),
+            role: role.to_string(),
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            csrf_token: "test-csrf".to_string(),
+        }
+    }
+
+    fn csrf_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-csrf-token", HeaderValue::from_static("test-csrf"));
+        headers
+    }
+
+    async fn response_json(response: Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read response body");
+        let body: Value = serde_json::from_slice(&bytes).expect("parse response json");
+        (status, body)
+    }
+
+    async fn post_comment(
+        state: &AppState,
+        user: Option<&AuthUser>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let headers = if user.is_some() {
+            csrf_headers()
+        } else {
+            HeaderMap::new()
+        };
+        let response = create_comment(
+            State(state.clone()),
+            OptionalUser(user.cloned()),
+            headers,
+            Json(body),
+        )
+        .await;
+        response_json(response).await
+    }
+
+    async fn get_comments(
+        state: &AppState,
+        chapter: &str,
+        page: Option<&str>,
+        cursor: &str,
+        limit: Option<i64>,
+    ) -> (StatusCode, Value) {
+        let response = list_comments(
+            State(state.clone()),
+            OptionalUser(None),
+            Query(ListCommentsQuery {
+                chapter: chapter.to_string(),
+                cursor: cursor.to_string(),
+                limit,
+                page: page.map(str::to_string),
+            }),
+        )
+        .await;
+        response_json(response).await
+    }
+
+    async fn insert_comment(
+        state: &AppState,
+        chapter_id: i64,
+        page: Option<i64>,
+        text: &str,
+        hidden: bool,
+        deleted: bool,
+    ) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO comments (chapter_id, author_id, text, page, hidden, deleted)
+             VALUES (?, 1, ?, ?, ?, ?)
+             RETURNING id",
+        )
+        .bind(chapter_id)
+        .bind(text)
+        .bind(page)
+        .bind(hidden)
+        .bind(deleted)
+        .fetch_one(&state.pool)
+        .await
+        .expect("insert comment")
+    }
+
+    #[tokio::test]
+    async fn post_comment_saves_page_and_validates() {
+        let state = test_state().await;
+        let user = test_user(1, "alice", "user");
+
+        let (status, body) = post_comment(
+            &state,
+            Some(&user),
+            json!({ "chapter": "1", "text": "к странице 2", "page": 2 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["data"]["comment"]["page"], 2);
+        let id: i64 = body["data"]["comment"]["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let stored: Option<i64> = sqlx::query_scalar("SELECT page FROM comments WHERE id = ?")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, Some(2));
+
+        let (status, body) = post_comment(
+            &state,
+            Some(&user),
+            json!({ "chapter": "1", "text": "к главе" }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["data"]["comment"]["page"].is_null());
+        let id: i64 = body["data"]["comment"]["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let stored: Option<i64> = sqlx::query_scalar("SELECT page FROM comments WHERE id = ?")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(stored, None);
+
+        let (status, body) = post_comment(
+            &state,
+            Some(&user),
+            json!({ "chapter": "1", "text": "явно к главе", "page": null }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["data"]["comment"]["page"].is_null());
+
+        let (status, body) = post_comment(
+            &state,
+            Some(&user),
+            json!({ "chapter": "1", "text": "последняя страница", "page": 3 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["comment"]["page"], 3);
+
+        for invalid in [json!(0), json!(-1), json!(1.5), json!("2"), json!(4)] {
+            let (status, body) = post_comment(
+                &state,
+                Some(&user),
+                json!({ "chapter": "1", "text": "плохая страница", "page": invalid }),
+            )
+            .await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "page={invalid}");
+            assert_eq!(body["ok"], false);
+            assert_eq!(body["error"]["code"], "bad_request");
+            assert_eq!(body["error"]["message"], "Некорректный номер страницы");
+        }
+    }
+
+    #[tokio::test]
+    async fn get_comments_filters_by_page_and_returns_counts() {
+        let state = test_state().await;
+        let chapter_visible = insert_comment(&state, 1, None, "к главе", false, false).await;
+        let chapter_deleted = insert_comment(&state, 1, None, "удалён", false, true).await;
+        let page1_a = insert_comment(&state, 1, Some(1), "стр 1 a", false, false).await;
+        let page1_b = insert_comment(&state, 1, Some(1), "стр 1 b", false, false).await;
+        let page1_hidden = insert_comment(&state, 1, Some(1), "скрыт", true, false).await;
+        let page1_deleted = insert_comment(&state, 1, Some(1), "удалён", false, true).await;
+        let page2 = insert_comment(&state, 1, Some(2), "стр 2", false, false).await;
+
+        let (status, body) = get_comments(&state, "1", None, "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["data"]["supportsPages"], true);
+        assert_eq!(body["data"]["chapterCount"], 1);
+        assert_eq!(body["data"]["pageCounts"], json!({ "1": 3, "2": 1 }));
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let ids: Vec<&str> = items
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&chapter_visible.to_string().as_str()));
+        assert!(ids.contains(&chapter_deleted.to_string().as_str()));
+        for item in items {
+            assert!(item["page"].is_null());
+        }
+        let deleted_item = items
+            .iter()
+            .find(|item| item["id"] == chapter_deleted.to_string())
+            .unwrap();
+        assert_eq!(deleted_item["deleted"], true);
+        assert_eq!(deleted_item["text"], "");
+
+        let (status, body) = get_comments(&state, "1", Some("1"), "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["chapterCount"], 1);
+        assert_eq!(body["data"]["pageCounts"], json!({ "1": 3, "2": 1 }));
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        for item in items {
+            assert_eq!(item["page"], 1);
+        }
+        let ids: Vec<i64> = items
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().parse().unwrap())
+            .collect();
+        assert!(!ids.contains(&chapter_visible));
+        assert!(!ids.contains(&chapter_deleted));
+        assert!(!ids.contains(&page2));
+        assert!(ids.contains(&page1_a));
+        assert!(ids.contains(&page1_b));
+        assert!(ids.contains(&page1_hidden));
+        assert!(ids.contains(&page1_deleted));
+        let hidden_item = items
+            .iter()
+            .find(|item| item["id"] == page1_hidden.to_string())
+            .unwrap();
+        assert_eq!(hidden_item["hidden"], true);
+        assert_eq!(hidden_item["text"], "");
+        let deleted_item = items
+            .iter()
+            .find(|item| item["id"] == page1_deleted.to_string())
+            .unwrap();
+        assert_eq!(deleted_item["deleted"], true);
+        assert_eq!(deleted_item["text"], "");
+
+        let (status, body) = get_comments(&state, "1", Some("2"), "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], page2.to_string());
+        assert_eq!(items[0]["page"], 2);
+    }
+
+    #[tokio::test]
+    async fn get_comments_cursor_paginates_within_page() {
+        let state = test_state().await;
+        let c1 = insert_comment(&state, 1, Some(1), "p1-1", false, false).await;
+        let c2 = insert_comment(&state, 1, Some(1), "p1-2", false, false).await;
+        let c3 = insert_comment(&state, 1, Some(1), "p1-3", false, false).await;
+        let _other = insert_comment(&state, 1, Some(2), "p2", false, false).await;
+
+        let (status, body) = get_comments(&state, "1", Some("1"), "", Some(2)).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let cursor = body["data"]["nextCursor"]
+            .as_str()
+            .expect("next cursor for page")
+            .to_string();
+        let mut seen: Vec<i64> = items
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().parse().unwrap())
+            .collect();
+
+        let (status, body) = get_comments(&state, "1", Some("1"), &cursor, Some(2)).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(body["data"]["nextCursor"].is_null());
+        seen.extend(
+            items
+                .iter()
+                .map(|item| item["id"].as_str().unwrap().parse::<i64>().unwrap()),
+        );
+        seen.sort();
+        let mut expected = vec![c1, c2, c3];
+        expected.sort();
+        assert_eq!(seen, expected);
+    }
+
+    #[tokio::test]
+    async fn get_comments_rejects_invalid_page() {
+        let state = test_state().await;
+        for invalid in ["0", "-1", "abc", "1.5", "", " 1", "+1"] {
+            let (status, body) = get_comments(&state, "1", Some(invalid), "", None).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "page={invalid:?}");
+            assert_eq!(body["ok"], false);
+            assert_eq!(body["error"]["code"], "bad_request");
+            assert_eq!(body["error"]["message"], "Некорректный номер страницы");
+        }
+    }
+
+    #[tokio::test]
+    async fn page_comment_mutations_work_by_id() {
+        let state = test_state().await;
+        let user = test_user(1, "alice", "user");
+        let moderator = test_user(2, "moder", "mod");
+
+        let (status, body) = post_comment(
+            &state,
+            Some(&user),
+            json!({ "chapter": "1", "text": "к странице", "page": 1 }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let id: i64 = body["data"]["comment"]["id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+
+        let response = toggle_like(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            csrf_headers(),
+            Path(id),
+        )
+        .await;
+        let (status, body) = response_json(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["likes"], 1);
+        assert_eq!(body["data"]["likedByMe"], true);
+
+        let response = toggle_pin(
+            State(state.clone()),
+            OptionalUser(Some(moderator.clone())),
+            HeaderMap::new(),
+            Path(id),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let response = toggle_pin(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            csrf_headers(),
+            Path(id),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let response = toggle_pin(
+            State(state.clone()),
+            OptionalUser(Some(moderator.clone())),
+            csrf_headers(),
+            Path(id),
+        )
+        .await;
+        let (status, body) = response_json(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["pinned"], true);
+
+        let response = report_comment(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            csrf_headers(),
+            Path(id),
+            Bytes::from_static(br#"{"reason":"spam"}"#),
+        )
+        .await;
+        let (status, body) = response_json(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["reported"], true);
+
+        let response = hide_comment(
+            State(state.clone()),
+            OptionalUser(Some(moderator.clone())),
+            csrf_headers(),
+            Path(id),
+        )
+        .await;
+        let (status, body) = response_json(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["hidden"], true);
+
+        let response = restore_comment(
+            State(state.clone()),
+            OptionalUser(Some(moderator.clone())),
+            csrf_headers(),
+            Path(id),
+        )
+        .await;
+        let (status, body) = response_json(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["data"]["hidden"], false);
+
+        let response = delete_comment(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            csrf_headers(),
+            Path(id),
+        )
+        .await;
+        let (status, body) = response_json(response).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["ok"], true);
+
+        let (status, body) = get_comments(&state, "1", Some("1"), "", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let items = body["data"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["deleted"], true);
+        assert_eq!(items[0]["page"], 1);
+        assert_eq!(body["data"]["pageCounts"], json!({}));
+        assert_eq!(body["data"]["chapterCount"], 0);
+    }
+
+    #[tokio::test]
+    async fn migration_adds_page_column_keeping_existing_rows_null() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        sqlx::raw_sql(include_str!("../../migrations/0001_init.sql"))
+            .execute(&pool)
+            .await
+            .expect("apply 0001");
+        sqlx::query("INSERT INTO series (id, slug, title) VALUES (1, 's', 'S')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chapters (id, series_id, number) VALUES (1, 1, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO comments (chapter_id, text) VALUES (1, 'старый')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/0002_comment_page.sql"))
+            .execute(&pool)
+            .await
+            .expect("apply 0002");
+
+        let page: Option<i64> = sqlx::query_scalar("SELECT page FROM comments WHERE text = 'старый'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(page, None);
+        let rejected = sqlx::query("INSERT INTO comments (chapter_id, text, page) VALUES (1, 'ноль', 0)")
+            .execute(&pool)
+            .await;
+        assert!(rejected.is_err());
+        let accepted = sqlx::query("INSERT INTO comments (chapter_id, text, page) VALUES (1, 'первая', 1)")
+            .execute(&pool)
+            .await;
+        assert!(accepted.is_ok());
+        let indexes: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND name = 'idx_comments_chapter_page'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(indexes, 1);
+    }
 }
