@@ -883,14 +883,21 @@
       if (openKebab) openKebab.open = false;
       var scope = replyBtn.closest(".forum-topic-view");
       if (!scope) return;
+      var threaded = scope.getAttribute("data-threaded") === "1";
       var parentInput = scope.querySelector("[data-forum-parent-input]");
       var targetBox = scope.querySelector("[data-forum-reply-target]");
       var authorLabel = scope.querySelector("[data-forum-reply-author]");
       var textarea = scope.querySelector('textarea[name="body"]');
       var replyAuthor = replyBtn.getAttribute("data-parent-author") || "";
-      if (parentInput) parentInput.value = replyBtn.getAttribute("data-parent-id") || "0";
-      if (authorLabel) authorLabel.textContent = replyAuthor;
-      if (targetBox) targetBox.hidden = false;
+      if (parentInput) {
+        parentInput.value = threaded ? (replyBtn.getAttribute("data-parent-id") || "0") : "0";
+      }
+      if (threaded && targetBox) {
+        if (authorLabel) authorLabel.textContent = replyAuthor;
+        targetBox.hidden = false;
+      } else if (targetBox) {
+        targetBox.hidden = true;
+      }
       if (textarea) {
         var mention = replyAuthor ? "@" + replyAuthor + " " : "";
         if (mention && textarea.value.indexOf(mention) !== 0) {

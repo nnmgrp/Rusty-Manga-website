@@ -113,9 +113,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         rate_limiter: auth::AuthRateLimiter::default(),
         banner: std::sync::Arc::default(),
         forum_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        forum_threaded_replies: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        teams_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     state.refresh_banner().await;
-    state.refresh_forum_enabled().await;
+    state.refresh_feature_flags().await;
 
     let upload_routes = Router::new()
         .route("/admin/series", post(routes::admin::create_series))
@@ -194,6 +196,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/forum/p/{id}/pin", post(routes::forum::toggle_pin_post))
         .route("/forum/p/{id}/report", post(routes::forum::report_post))
         .route("/forum/p/{id}/delete", post(routes::forum::delete_post))
+        .route(
+            "/teams",
+            get(routes::teams::teams_index).post(routes::teams::create_team),
+        )
+        .route("/teams/new", get(routes::teams::team_new_page))
+        .route("/team/{slug}", get(routes::teams::team_detail_page))
+        .route(
+            "/team/{slug}/settings",
+            post(routes::teams::update_team_settings),
+        )
+        .route(
+            "/team/{slug}/series/add",
+            post(routes::teams::add_team_series),
+        )
+        .route(
+            "/team/{slug}/series/{series_id}/remove",
+            post(routes::teams::remove_team_series),
+        )
+        .route(
+            "/team/{slug}/announcements",
+            post(routes::teams::create_team_announcement),
+        )
+        .route(
+            "/team/{slug}/announcements/{id}/delete",
+            post(routes::teams::delete_team_announcement),
+        )
+        .route(
+            "/team/{slug}/members/add",
+            post(routes::teams::add_team_member),
+        )
+        .route(
+            "/team/{slug}/members/{user_id}/remove",
+            post(routes::teams::remove_team_member),
+        )
         .route("/history", get(routes::pages::history))
         .route("/history/clear", post(routes::user_api::clear_history))
         .route(

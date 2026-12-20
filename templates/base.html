@@ -58,6 +58,13 @@
           <span class="nav-tooltip" role="tooltip">Форум</span>
         </a>
         {% endif %}
+        {% if nav.teams_enabled %}
+        <a href="/teams" class="nav-item {% if nav.active == "teams" %}active{% endif %}">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span class="nav-label">Команды</span>
+          <span class="nav-tooltip" role="tooltip">Команды</span>
+        </a>
+        {% endif %}
         <a href="/library" class="nav-item {% if nav.active == "library" %}active{% endif %}">
           <svg class="ic" viewBox="0 0 24 24"><path d="M4 4h4v16H4z"/><path d="M10 4h4v16h-4z"/><path d="m16.5 5 3.5 14"/></svg>
           <span class="nav-label">Библиотека</span>
@@ -176,7 +183,7 @@
         <svg class="ic" viewBox="0 0 24 24"><path d="M4 4h4v16H4z"/><path d="M10 4h4v16h-4z"/><path d="m16.5 5 3.5 14"/></svg>
         <span>Библиотека</span>
       </a>
-      <button type="button" id="mobile-menu-btn" class="mob-btn {% if nav.active == "history" || nav.active == "account" || nav.active == "feed" || nav.active == "profile" || nav.active == "news" || nav.active == "forum" || nav.active.starts_with("mod") || nav.active == "admin" || nav.active == "auth" %}active{% endif %}" aria-expanded="false" aria-controls="mobile-menu-sheet">
+      <button type="button" id="mobile-menu-btn" class="mob-btn {% if nav.active == "history" || nav.active == "account" || nav.active == "feed" || nav.active == "profile" || nav.active == "news" || nav.active == "forum" || nav.active == "teams" || nav.active.starts_with("mod") || nav.active == "admin" || nav.active == "auth" %}active{% endif %}" aria-expanded="false" aria-controls="mobile-menu-sheet">
         <span class="mob-ic-wrap">
           <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
           {% if nav.unread_notifications > 0 %}<span class="mob-dot" aria-hidden="true"></span>{% endif %}
@@ -243,6 +250,12 @@
           <a href="/forum" class="mobile-menu-link {% if nav.active == "forum" %}active{% endif %}">
             <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
             <span>Форум</span>
+          </a>
+          {% endif %}
+          {% if nav.teams_enabled %}
+          <a href="/teams" class="mobile-menu-link {% if nav.active == "teams" %}active{% endif %}">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Команды</span>
           </a>
           {% endif %}
           {% if nav.is_logged_in %}

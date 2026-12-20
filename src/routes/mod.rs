@@ -7,6 +7,7 @@ pub mod news;
 pub mod pages;
 pub mod profile;
 pub mod reader_api;
+pub mod teams;
 pub mod user_api;
 
 use std::path::PathBuf;
@@ -37,6 +38,15 @@ pub struct AppState {
     pub rate_limiter: AuthRateLimiter,
     pub banner: Arc<RwLock<Option<SiteBanner>>>,
     pub forum_enabled: Arc<AtomicBool>,
+    pub forum_threaded_replies: Arc<AtomicBool>,
+    pub teams_enabled: Arc<AtomicBool>,
+}
+
+fn parse_flag_bool(val: &str) -> bool {
+    !matches!(
+        val.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no" | ""
+    )
 }
 
 impl AppState {
@@ -48,13 +58,24 @@ impl AppState {
         self.forum_enabled.load(Ordering::Relaxed)
     }
 
-    pub async fn refresh_forum_enabled(&self) {
-        let val = crate::db::get_setting(&self.pool, "forum_enabled", "1").await;
-        let enabled = !matches!(
-            val.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "off" | "no"
-        );
-        self.forum_enabled.store(enabled, Ordering::Relaxed);
+    pub fn is_forum_threaded_replies(&self) -> bool {
+        self.forum_threaded_replies.load(Ordering::Relaxed)
+    }
+
+    pub fn is_teams_enabled(&self) -> bool {
+        self.teams_enabled.load(Ordering::Relaxed)
+    }
+
+    pub async fn refresh_feature_flags(&self) {
+        let forum = crate::db::get_setting(&self.pool, "forum_enabled", "1").await;
+        let threaded = crate::db::get_setting(&self.pool, "forum_threaded_replies", "0").await;
+        let teams = crate::db::get_setting(&self.pool, "teams_enabled", "0").await;
+        self.forum_enabled
+            .store(parse_flag_bool(&forum), Ordering::Relaxed);
+        self.forum_threaded_replies
+            .store(parse_flag_bool(&threaded), Ordering::Relaxed);
+        self.teams_enabled
+            .store(parse_flag_bool(&teams), Ordering::Relaxed);
     }
 
     pub async fn refresh_banner(&self) {

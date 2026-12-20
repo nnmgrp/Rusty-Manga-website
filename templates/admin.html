@@ -407,12 +407,16 @@
             <span>Включить форум (скрывает ссылку и закрывает раздел для пользователей, если выключено)</span>
           </label>
           <label class="auth-remember">
+            <input type="checkbox" name="forum_threaded_replies" value="1" {% if forum_threaded_replies %}checked{% endif %}>
+            <span>Включить ветки комментариев на форуме (цитата ответа и компактная плашка «↳ Автор ×»; если выключено — только <code>@username</code>)</span>
+          </label>
+          <label class="auth-remember">
             <input type="checkbox" name="teams_enabled" value="1" {% if teams_enabled %}checked{% endif %}>
-            <span>Включить команды (подготовка к Этапу 5)</span>
+            <span>Включить команды (/teams — профили, анонсы и отдельная библиотека)</span>
           </label>
           <label class="auth-remember">
             <input type="checkbox" name="allow_user_team_creation" value="1" {% if allow_user_team_creation %}checked{% endif %}>
-            <span>Разрешить пользователям создавать команды (Этап 5)</span>
+            <span>Разрешить пользователям создавать команды</span>
           </label>
           <div>
             <button type="submit" class="btn-primary">Сохранить разделы</button>

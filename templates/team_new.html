@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Новая команда — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/teams" class="text-btn forum-back-link">← К командам</a>
+    <div class="topbar-title">Создать команду</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    <section class="admin-card" style="max-width:680px">
+      <h2>Новая команда</h2>
+      <form method="post" action="/teams" class="admin-form">
+        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+        <label class="field">
+          <span>Название * (2–64 символа)</span>
+          <input type="text" name="name" required minlength="2" maxlength="64" placeholder="Например, Скринтона-тим">
+        </label>
+        <label class="field">
+          <span>Slug (опционально)</span>
+          <input type="text" name="slug" maxlength="64" placeholder="сгенерируется автоматически">
+        </label>
+        <label class="field">
+          <span>Описание</span>
+          <textarea name="description" rows="4" maxlength="600" placeholder="О команде, проектах и контактах…"></textarea>
+        </label>
+        <div class="forum-form-actions">
+          <a href="/teams" class="btn-secondary">Отмена</a>
+          <button type="submit" class="btn-primary forum-composer-submit">Создать</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -251,6 +251,7 @@ pub struct NavContext {
     pub unread_notifications: i64,
     pub banner: Option<SiteBanner>,
     pub forum_enabled: bool,
+    pub teams_enabled: bool,
 }
 
 impl NavContext {
@@ -269,6 +270,7 @@ impl NavContext {
                 unread_notifications: u.unread_notifications,
                 banner: None,
                 forum_enabled: true,
+                teams_enabled: false,
             },
             None => Self {
                 active,
@@ -283,6 +285,7 @@ impl NavContext {
                 unread_notifications: 0,
                 banner: None,
                 forum_enabled: true,
+                teams_enabled: false,
             },
         }
     }
@@ -290,6 +293,7 @@ impl NavContext {
     pub fn with_state(mut self, state: &AppState) -> Self {
         self.banner = state.active_banner();
         self.forum_enabled = state.is_forum_enabled();
+        self.teams_enabled = state.is_teams_enabled();
         self
     }
 }

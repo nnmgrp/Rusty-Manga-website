@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Команды — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Команды</div>
+    <div class="topbar-actions">
+      {% if can_create_team %}
+        <a href="/teams/new" class="btn-primary forum-new-btn">Создать команду</a>
+      {% endif %}
+    </div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if teams_disabled_banner %}
+      <div class="notice err">Раздел команд сейчас выключен для пользователей — его видят только администраторы.</div>
+    {% endif %}
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    {% if teams.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Команд пока нет</div>
+        <div>Здесь будут отображаться команды переводчиков с анонсами и отдельной библиотекой.</div>
+      </div>
+    {% else %}
+      <div class="team-grid">
+        {% for team in teams %}
+          <a href="/team/{{ team.slug }}" class="admin-card team-card">
+            <div class="team-card-head">
+              <span class="forum-avatar team-avatar" aria-hidden="true">
+                {% if !team.avatar_url.is_empty() %}
+                  <img src="{{ team.avatar_url }}" alt="" class="avatar-img">
+                {% else %}
+                  {{ team.initial }}
+                {% endif %}
+              </span>
+              <div class="team-card-meta">
+                <div class="team-card-name">{{ team.name }}</div>
+                <div class="chapter-meta">Участников: {{ team.member_count }} · Тайтлов: {{ team.series_count }}</div>
+              </div>
+            </div>
+            {% if !team.description.is_empty() %}
+              <div class="team-card-desc">{{ team.description }}</div>
+            {% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

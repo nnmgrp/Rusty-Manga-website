@@ -1,4 +1,4 @@
-<article class="forum-topic-view" data-topic-id="{{ topic.id }}" data-topic-cat="{{ topic.category_name }}" data-topic-title="{{ topic.title }}" data-csrf="{{ topic.csrf_token }}">
+<article class="forum-topic-view" data-topic-id="{{ topic.id }}" data-topic-cat="{{ topic.category_name }}" data-topic-title="{{ topic.title }}" data-csrf="{{ topic.csrf_token }}" data-threaded="{% if topic.threaded_replies %}1{% else %}0{% endif %}">
   {% if !topic.notice_ok.is_empty() %}
     <div class="notice ok">{{ topic.notice_ok }}</div>
   {% endif %}
@@ -266,10 +266,12 @@
             </span>
           </div>
 
-          <div class="forum-reply-target" data-forum-reply-target hidden>
-            <span>Ответ для <strong data-forum-reply-author></strong></span>
-            <button type="button" class="text-btn" data-forum-reply-cancel>Отменить</button>
-          </div>
+          {% if topic.threaded_replies %}
+            <div class="forum-reply-target" data-forum-reply-target hidden>
+              <span class="forum-reply-target-label">↳ <strong data-forum-reply-author></strong></span>
+              <button type="button" class="forum-reply-cancel" data-forum-reply-cancel aria-label="Отменить ответ" title="Отменить">&times;</button>
+            </div>
+          {% endif %}
 
           <textarea name="body" class="forum-composer-textarea" rows="3" maxlength="4000" placeholder="Напишите комментарий…"></textarea>
 

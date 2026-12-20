@@ -77,6 +77,8 @@ pub struct SiteFlagsForm {
     #[serde(default)]
     pub forum_enabled: Option<String>,
     #[serde(default)]
+    pub forum_threaded_replies: Option<String>,
+    #[serde(default)]
     pub teams_enabled: Option<String>,
     #[serde(default)]
     pub allow_user_team_creation: Option<String>,
@@ -182,6 +184,7 @@ struct AdminTemplate {
     site_about: String,
     announcements: Vec<AnnouncementRow>,
     forum_enabled: bool,
+    forum_threaded_replies: bool,
     teams_enabled: bool,
     allow_user_team_creation: bool,
     forum_categories: Vec<AdminForumCategoryRow>,
@@ -270,7 +273,8 @@ pub async fn admin_page(
     let reg_mode = get_registration_mode(&state.pool).await;
     let site_about = get_setting(&state.pool, "site_about", "").await;
     let forum_enabled = state.is_forum_enabled();
-    let teams_enabled = crate::db::get_setting(&state.pool, "teams_enabled", "0").await == "1";
+    let forum_threaded_replies = state.is_forum_threaded_replies();
+    let teams_enabled = state.is_teams_enabled();
     let allow_user_team_creation =
         crate::db::get_setting(&state.pool, "allow_user_team_creation", "0").await == "1";
     let invites = sqlx::query_as::<_, InviteRow>(
@@ -312,6 +316,7 @@ pub async fn admin_page(
         site_about,
         announcements,
         forum_enabled,
+        forum_threaded_replies,
         teams_enabled,
         allow_user_team_creation,
         forum_categories,
@@ -1212,6 +1217,11 @@ pub async fn update_site_flags(
     } else {
         "0"
     };
+    let threaded_val = if form.forum_threaded_replies.is_some() {
+        "1"
+    } else {
+        "0"
+    };
     let teams_val = if form.teams_enabled.is_some() {
         "1"
     } else {
@@ -1223,9 +1233,10 @@ pub async fn update_site_flags(
         "0"
     };
     let _ = set_setting(&state.pool, "forum_enabled", forum_val).await;
+    let _ = set_setting(&state.pool, "forum_threaded_replies", threaded_val).await;
     let _ = set_setting(&state.pool, "teams_enabled", teams_val).await;
     let _ = set_setting(&state.pool, "allow_user_team_creation", team_create_val).await;
-    state.refresh_forum_enabled().await;
+    state.refresh_feature_flags().await;
     Redirect::to("/admin?tab=settings&ok=flags").into_response()
 }
 

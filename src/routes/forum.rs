@@ -197,6 +197,7 @@ pub struct ForumTopicDetail {
     pub can_moderate: bool,
     pub can_delete: bool,
     pub can_reply: bool,
+    pub threaded_replies: bool,
     pub reply_blocked_reason: String,
     pub created_ru: String,
     pub posts: Vec<ForumPostView>,
@@ -670,6 +671,7 @@ async fn load_topic_detail(
 
     let can_moderate = viewer.is_some_and(AuthUser::can_moderate);
     let viewer_id = viewer.map(|u| u.id);
+    let threaded_replies = state.is_forum_threaded_replies();
     let mut visible_count = 0usize;
     let posts: Vec<ForumPostView> = raw_posts
         .into_iter()
@@ -679,12 +681,16 @@ async fn load_topic_detail(
             }
             let (author_username, author_name) =
                 author_display(&p.author_username, &p.author_display_name);
-            let (has_parent, parent_id, parent_author, parent_preview) = match p.parent_id {
-                Some(pid) => match parent_meta.get(&pid) {
-                    Some((an, pv)) => (true, pid, an.clone(), pv.clone()),
+            let (has_parent, parent_id, parent_author, parent_preview) = if threaded_replies {
+                match p.parent_id {
+                    Some(pid) => match parent_meta.get(&pid) {
+                        Some((an, pv)) => (true, pid, an.clone(), pv.clone()),
+                        None => (false, 0, String::new(), String::new()),
+                    },
                     None => (false, 0, String::new(), String::new()),
-                },
-                None => (false, 0, String::new(), String::new()),
+                }
+            } else {
+                (false, 0, String::new(), String::new())
             };
             let image_url = if p.deleted {
                 String::new()
@@ -765,6 +771,7 @@ async fn load_topic_detail(
         can_moderate,
         can_delete,
         can_reply,
+        threaded_replies,
         reply_blocked_reason,
         created_ru: ru_datetime(&row.created_at),
         posts,
@@ -2050,6 +2057,8 @@ mod tests {
             rate_limiter: crate::auth::AuthRateLimiter::default(),
             banner: std::sync::Arc::default(),
             forum_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            forum_threaded_replies: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            teams_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 

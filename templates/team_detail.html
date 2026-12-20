@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}{{ team_name }} — Команда — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/teams" class="text-btn forum-back-link">← Команды</a>
+    <div class="topbar-title">{{ team_name }}</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if teams_disabled_banner %}
+      <div class="notice err">Раздел команд сейчас выключен для пользователей — его видят только администраторы.</div>
+    {% endif %}
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    <section class="admin-card team-hero">
+      <span class="forum-avatar team-hero-avatar" aria-hidden="true">
+        {% if !team_avatar_url.is_empty() %}
+          <img src="{{ team_avatar_url }}" alt="" class="avatar-img">
+        {% else %}
+          {{ team_initial }}
+        {% endif %}
+      </span>
+      <div class="profile-info">
+        <h1 class="profile-name">{{ team_name }}</h1>
+        <div class="profile-handle">Участников: {{ member_count }} · Тайтлов: {{ series_count }}</div>
+        {% if !team_description.is_empty() %}
+          <p class="profile-bio">{{ team_description }}</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <nav class="tabs-bar" style="margin-top:20px" aria-label="Разделы команды">
+      <a href="/team/{{ team_slug }}?tab=library" class="tab-btn {% if active_tab == "library" %}active{% endif %}">Библиотека ({{ series_count }})</a>
+      <a href="/team/{{ team_slug }}?tab=announcements" class="tab-btn {% if active_tab == "announcements" %}active{% endif %}">Анонсы и обновления</a>
+      <a href="/team/{{ team_slug }}?tab=members" class="tab-btn {% if active_tab == "members" %}active{% endif %}">Участники ({{ member_count }})</a>
+    </nav>
+
+    {% if active_tab == "library" %}
+      {% if can_edit_content && !available_series.is_empty() %}
+        <section class="admin-card" style="margin-bottom:18px">
+          <form method="post" action="/team/{{ team_slug }}/series/add" class="field-row" style="align-items:flex-end">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <label class="field" style="flex:1 1 260px">
+              <span>Добавить тайтл в библиотеку команды</span>
+              <select name="series_id" required>
+                {% for opt in available_series %}
+                  <option value="{{ opt.id }}">{{ opt.title }} ({{ opt.slug }})</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button type="submit" class="btn-primary forum-composer-submit" style="height:38px">Добавить</button>
+          </form>
+        </section>
+      {% endif %}
+
+      {% if series_list.is_empty() %}
+        <div class="empty-state">
+          <div class="empty-title">В библиотеке команды пока пусто</div>
+        </div>
+      {% else %}
+        <div class="team-series-grid">
+          {% for s in series_list %}
+            <div class="admin-card team-series-card">
+              <a href="/manga/{{ s.slug }}" class="team-series-link">
+                {% if !s.cover_url.is_empty() %}
+                  <img src="{{ s.cover_url }}" alt="{{ s.title }}" class="team-series-cover" loading="lazy">
+                {% else %}
+                  <div class="team-series-cover is-empty">{{ s.title }}</div>
+                {% endif %}
+                <div class="team-series-title">{{ s.title }}</div>
+                <div class="chapter-meta">Глав: {{ s.chapter_count }}</div>
+              </a>
+              {% if can_edit_content %}
+                <form method="post" action="/team/{{ team_slug }}/series/{{ s.id }}/remove" style="margin-top:8px">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Убрать</button>
+                </form>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% else if active_tab == "announcements" %}
+      {% if can_edit_content %}
+        <section class="admin-card" style="margin-bottom:18px;max-width:860px">
+          <h2>Новый анонс команды</h2>
+          <form method="post" action="/team/{{ team_slug }}/announcements" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="field-row">
+              <label class="field" style="flex:1 1 280px">
+                <span>Заголовок *</span>
+                <input type="text" name="title" required maxlength="120" placeholder="О новых главах или релизе">
+              </label>
+              <label class="auth-remember" style="align-self:flex-end;height:38px">
+                <input type="checkbox" name="pinned" value="1">
+                <span>Закрепить</span>
+              </label>
+            </div>
+            <label class="field">
+              <span>Текст</span>
+              <textarea name="body" rows="3" maxlength="2000" placeholder="Подробности…"></textarea>
+            </label>
+            <div>
+              <button type="submit" class="btn-primary forum-composer-submit">Опубликовать</button>
+            </div>
+          </form>
+        </section>
+      {% endif %}
+
+      <div class="admin-grid">
+        <section class="admin-card">
+          <h2>Анонсы</h2>
+          {% if announcements.is_empty() %}
+            <p class="setting-desc">Анонсов пока нет.</p>
+          {% else %}
+            <div class="news-list">
+              {% for a in announcements %}
+                <div class="admin-series-block">
+                  <div class="news-head">
+                    {% if a.pinned %}<span class="forum-cat-chip is-accent">Закреплено</span>{% endif %}
+                    <span class="chapter-meta">{{ a.created_short }} · {{ a.author_name }}</span>
+                  </div>
+                  <div class="team-card-name">{{ a.title }}</div>
+                  {% if !a.body.is_empty() %}
+                    <div class="news-body" style="margin-top:4px">{{ a.body }}</div>
+                  {% endif %}
+                  {% if can_edit_content %}
+                    <form method="post" action="/team/{{ team_slug }}/announcements/{{ a.id }}/delete" style="margin-top:6px" onsubmit="return confirm('Удалить анонс?')">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="text-btn danger">Удалить</button>
+                    </form>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </section>
+
+        <section class="admin-card">
+          <h2>Лента обновлений</h2>
+          {% if updates.is_empty() %}
+            <p class="setting-desc">Опубликованных глав по тайтлам команды пока нет.</p>
+          {% else %}
+            <div class="chapter-list">
+              {% for u in updates %}
+                <a href="/read/{{ u.chapter_id }}" class="chapter-row">
+                  <div class="chapter-main">
+                    <span class="chapter-name">{{ u.series_title }}</span>
+                    <span class="chapter-meta">{{ u.label }} · {{ u.created_short }}</span>
+                  </div>
+                </a>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </section>
+      </div>
+    {% else %}
+      <div class="admin-grid">
+        <section class="admin-card">
+          <h2>Участники ({{ member_count }})</h2>
+          <div class="chapter-list">
+            {% for m in members %}
+              <div class="chapter-row">
+                <a href="/u/{{ m.username }}" class="forum-author-inline" style="flex:1 1 auto">
+                  <span class="forum-avatar forum-avatar-sm forum-avatar-circle" aria-hidden="true">
+                    {% if !m.avatar_url.is_empty() %}
+                      <img src="{{ m.avatar_url }}" alt="" class="avatar-img">
+                    {% else %}
+                      {{ m.initial }}
+                    {% endif %}
+                  </span>
+                  <span class="forum-author-name">{{ m.display_name }}</span>
+                  <span class="forum-role-badge">{{ m.role_label }}</span>
+                </a>
+                <span class="chapter-meta">{{ m.joined_short }}</span>
+                {% if can_manage && !m.is_owner %}
+                  <form method="post" action="/team/{{ team_slug }}/members/{{ m.user_id }}/remove">
+                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                    <button type="submit" class="text-btn danger">Удалить</button>
+                  </form>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </section>
+
+        {% if can_manage %}
+          <section class="admin-card">
+            <h2>Управление командой</h2>
+            <form method="post" action="/team/{{ team_slug }}/members/add" class="admin-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <div class="field-row">
+                <label class="field">
+                  <span>Имя пользователя</span>
+                  <input type="text" name="username" required placeholder="username">
+                </label>
+                <label class="field">
+                  <span>Роль</span>
+                  <select name="role">
+                    <option value="editor">Редактор</option>
+                    <option value="member">Участник</option>
+                  </select>
+                </label>
+              </div>
+              <button type="submit" class="btn-secondary" style="height:36px">Добавить участника</button>
+            </form>
+
+            <hr style="border:0;border-top:1px solid var(--border);margin:18px 0">
+
+            <form method="post" action="/team/{{ team_slug }}/settings" class="admin-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <label class="field">
+                <span>Название</span>
+                <input type="text" name="name" required minlength="2" maxlength="64" value="{{ team_name }}">
+              </label>
+              <label class="field">
+                <span>Описание</span>
+                <textarea name="description" rows="3" maxlength="600">{{ team_description }}</textarea>
+              </label>
+              <div>
+                <button type="submit" class="btn-primary forum-composer-submit">Сохранить</button>
+              </div>
+            </form>
+          </section>
+        {% endif %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
