@@ -119,51 +119,136 @@
       </section>
     </div>
 
-    <section class="admin-card" style="margin-top:24px">
-      <h2>Оформление и режим чтения</h2>
-      <p class="setting-desc" style="margin:0 0 14px">Настройки сохраняются в этом браузере и автоматически синхронизируются с читалкой.</p>
-      <div class="account-prefs-grid">
-        <div class="account-pref-row">
-          <span class="account-pref-label">Тема сайта и читалки</span>
-          <div class="seg account-pref-seg" role="group" aria-label="Тема сайта">
-            <button type="button" class="seg-btn" data-theme-set="auto">Авто</button>
-            <button type="button" class="seg-btn" data-theme-set="light">Светлая</button>
-            <button type="button" class="seg-btn" data-theme-set="sepia">Сепия</button>
-            <button type="button" class="seg-btn" data-theme-set="dark">Тёмная</button>
+    <section class="settings-card" style="margin-top:24px" id="account-settings-card">
+      <div class="settings-card-head">
+        <div class="settings-card-title-row">
+          <svg class="settings-card-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+          </svg>
+          <h2>Оформление и режим чтения</h2>
+        </div>
+        <p class="settings-card-sub">Настройки сохраняются в этом браузере и автоматически синхронизируются с читалкой.</p>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-meta">
+          <div class="settings-row-title">Тема сайта и читалки</div>
+          <div class="settings-row-desc">Цветовая схема интерфейса</div>
+        </div>
+        <div class="settings-row-control">
+          <div class="settings-seg" role="group" aria-label="Тема сайта и читалки">
+            <button type="button" class="settings-seg-btn" data-theme-set="auto">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              <span>Авто</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-theme-set="light">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              <span>Светлая</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-theme-set="sepia">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a9 9 0 0 0 0 18c1.5 0 2.5-1 2.5-2.2 0-.6-.2-1.2-.6-1.6-.4-.4-.6-1-.6-1.6 0-1.2 1-2.1 2.2-2.1H18a4 4 0 0 0 0-8h-6z"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16" cy="9" r="1"/></svg>
+              <span>Сепия</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-theme-set="dark">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <span>Тёмная</span>
+            </button>
           </div>
         </div>
-        <div class="account-pref-row">
-          <span class="account-pref-label">Фон в читалке</span>
-          <div class="seg account-pref-seg" role="group" aria-label="Фон читалки">
-            <button type="button" class="seg-btn" data-reader-theme-set="sync">Как сайт</button>
-            <button type="button" class="seg-btn" data-reader-theme-set="light">Светлый</button>
-            <button type="button" class="seg-btn" data-reader-theme-set="sepia">Сепия</button>
-            <button type="button" class="seg-btn" data-reader-theme-set="dark">Тёмный</button>
-            <button type="button" class="seg-btn" data-reader-theme-set="amoled">AMOLED</button>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-meta">
+          <div class="settings-row-title">Фон в читалке</div>
+          <div class="settings-row-desc">Цвет сцены при чтении глав</div>
+        </div>
+        <div class="settings-row-control">
+          <div class="settings-seg settings-seg--bg" role="group" aria-label="Фон в читалке">
+            <button type="button" class="settings-seg-btn" data-reader-theme-set="sync">
+              <span class="bg-swatch bg-swatch--site" aria-hidden="true"></span>
+              <span>Как сайт</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-theme-set="light">
+              <span class="bg-swatch bg-swatch--light" aria-hidden="true"></span>
+              <span>Светлый</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-theme-set="sepia">
+              <span class="bg-swatch bg-swatch--sepia" aria-hidden="true"></span>
+              <span>Сепия</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-theme-set="dark">
+              <span class="bg-swatch bg-swatch--dark" aria-hidden="true"></span>
+              <span>Тёмный</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-theme-set="amoled">
+              <span class="bg-swatch bg-swatch--amoled" aria-hidden="true"></span>
+              <span>AMOLED</span>
+            </button>
           </div>
         </div>
-        <div class="account-pref-row">
-          <span class="account-pref-label">Тёплый фильтр страниц (сепия)</span>
-          <div class="account-sepia-controls">
-            <div class="seg account-pref-seg" role="group" aria-label="Пресеты сепии страниц">
-              <button type="button" class="seg-btn" data-page-sepia-set="0">Выкл</button>
-              <button type="button" class="seg-btn" data-page-sepia-set="20">Мягко</button>
-              <button type="button" class="seg-btn" data-page-sepia-set="45">Сильно</button>
+      </div>
+
+      <div class="settings-row settings-row--slider">
+        <div class="settings-row-meta">
+          <div class="settings-row-title">
+            Тёплый фильтр страниц (сепия)
+            <span class="settings-preset-tag" id="account-sepia-custom-tag" hidden>Вручную</span>
+          </div>
+          <div class="settings-row-desc">Смягчает белые сканы через <code>sepia()</code> (0–60%)</div>
+        </div>
+        <div class="settings-row-control">
+          <div class="settings-seg" role="group" aria-label="Пресеты сепии страниц">
+            <button type="button" class="settings-seg-btn" data-page-sepia-set="0">Выкл</button>
+            <button type="button" class="settings-seg-btn" data-page-sepia-set="20">Мягко</button>
+            <button type="button" class="settings-seg-btn" data-page-sepia-set="45">Сильно</button>
+          </div>
+          <div class="slider-panel" id="account-sepia-panel">
+            <span class="slider-label">Интенсивность</span>
+            <svg class="ic slider-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2"/></svg>
+            <div class="slider-input-wrap">
+              <input type="range" class="range-slider" id="account-page-sepia-range" min="0" max="60" step="5" value="0" aria-label="Интенсивность тёплого фильтра страниц" style="--fill: 0%">
             </div>
-            <div class="account-range-wrap">
-              <input type="range" id="account-page-sepia-range" min="0" max="60" step="5" value="0" aria-label="Интенсивность тёплого фильтра страниц">
-              <span class="account-range-val" id="account-page-sepia-val">0%</span>
-            </div>
+            <svg class="ic slider-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.7.5 1 1.3 1 2.1V17h6v-.2c0-.8.3-1.6 1-2.1A7 7 0 0 0 12 2z"/></svg>
+            <span class="slider-value" id="account-page-sepia-val">0%</span>
           </div>
         </div>
-        <div class="account-pref-row">
-          <span class="account-pref-label">Раскладка в читалке по умолчанию</span>
-          <div class="seg account-pref-seg" role="group" aria-label="Раскладка в читалке по умолчанию">
-            <button type="button" class="seg-btn" data-reader-mode-set="auto">По главе</button>
-            <button type="button" class="seg-btn" data-reader-mode-set="single">Страница</button>
-            <button type="button" class="seg-btn" data-reader-mode-set="feed">Лента</button>
-            <button type="button" class="seg-btn" data-reader-mode-set="double">Разворот</button>
+      </div>
+
+      <div class="settings-row">
+        <div class="settings-row-meta">
+          <div class="settings-row-title">Раскладка в читалке по умолчанию</div>
+          <div class="settings-row-desc">Основной режим отображения страниц</div>
+        </div>
+        <div class="settings-row-control">
+          <div class="settings-seg" role="group" aria-label="Раскладка в читалке по умолчанию">
+            <button type="button" class="settings-seg-btn" data-reader-mode-set="auto">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <span>По главе</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-mode-set="single">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span>Страница</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-mode-set="feed">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="12" height="7" rx="1.5"/><rect x="6" y="14" width="12" height="7" rx="1.5"/></svg>
+              <span>Лента</span>
+            </button>
+            <button type="button" class="settings-seg-btn" data-reader-mode-set="double">
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              <span>Разворот</span>
+            </button>
           </div>
+        </div>
+      </div>
+
+      <div class="settings-preview-strip">
+        <div class="settings-preview-meta">
+          <div class="settings-preview-title">Превью страницы</div>
+          <div class="settings-preview-caption" id="reader-pref-caption">Фон: Как сайт · Фильтр: 0% · По главе</div>
+        </div>
+        <div class="reader-pref-viewport" id="reader-pref-viewport" data-reader-bg="light">
+          <div class="reader-pref-pages" id="reader-pref-pages"></div>
         </div>
       </div>
     </section>

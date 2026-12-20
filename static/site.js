@@ -54,6 +54,7 @@
     if (rPref === "sync") {
       writeMrvTheme(eff);
     }
+    updateReaderPreview();
   }
 
   function applyReaderTheme(rPref) {
@@ -66,20 +67,89 @@
     try { sitePref = localStorage.getItem(THEME_KEY) || "auto"; } catch (e) {}
     var effSite = sitePref === "auto" ? (darkMedia.matches ? "dark" : "light") : sitePref;
     writeMrvTheme(rPref === "sync" ? effSite : rPref);
+    updateReaderPreview();
   }
 
-  function applyPageSepia(val) {
+  function updateReaderPreview() {
+    var viewport = document.getElementById("reader-pref-viewport");
+    var pagesEl = document.getElementById("reader-pref-pages");
+    var captionEl = document.getElementById("reader-pref-caption");
+    if (!viewport || !pagesEl) return;
+
+    var sitePref = "auto";
+    var rPref = "sync";
+    var mode = "auto";
+    var sepia = 0;
+    try {
+      sitePref = localStorage.getItem(THEME_KEY) || "auto";
+      rPref = localStorage.getItem(READER_THEME_KEY) || "sync";
+      mode = localStorage.getItem(READER_MODE_KEY) || "auto";
+      sepia = clampSepia(localStorage.getItem(PAGE_SEPIA_KEY));
+    } catch (e) {}
+
+    var effSite = sitePref === "auto" ? (darkMedia.matches ? "dark" : "light") : sitePref;
+    var effBg = rPref === "sync" ? effSite : rPref;
+    viewport.setAttribute("data-reader-bg", effBg);
+
+    var bgLabels = {
+      sync: "Как сайт",
+      light: "Светлый",
+      sepia: "Сепия",
+      dark: "Тёмный",
+      amoled: "AMOLED"
+    };
+    var modeLabels = {
+      auto: "По главе",
+      single: "Страница",
+      feed: "Лента",
+      double: "Разворот"
+    };
+    if (captionEl) {
+      captionEl.textContent = "Фон: " + (bgLabels[rPref] || rPref) + " · Фильтр: " + sepia + "% · " + (modeLabels[mode] || mode);
+    }
+
+    var filterStyle = sepia > 0 ? ' style="filter: sepia(' + (sepia / 100).toFixed(2) + ')"' : "";
+    if (mode === "double") {
+      pagesEl.innerHTML =
+        '<div class="mock-page mock-page--spread"' + filterStyle + '><div class="mock-page-tone"></div><div class="mock-line med"></div><div class="mock-line"></div><div class="mock-line short"></div></div>' +
+        '<div class="mock-page mock-page--spread"' + filterStyle + '><div class="mock-page-tone"></div><div class="mock-line"></div><div class="mock-line med"></div><div class="mock-line short"></div></div>';
+    } else if (mode === "single") {
+      pagesEl.innerHTML =
+        '<div class="mock-page mock-page--single"' + filterStyle + '><div class="mock-page-tone"></div><div class="mock-line med"></div><div class="mock-line"></div><div class="mock-line short"></div></div>';
+    } else if (mode === "feed") {
+      pagesEl.innerHTML =
+        '<div class="mock-page mock-page--strip"' + filterStyle + '><div class="mock-page-tone"></div><div class="mock-line"></div><div class="mock-line short"></div><div class="mock-line med"></div><div class="mock-line"></div></div>';
+    } else {
+      pagesEl.innerHTML =
+        '<div class="mock-page mock-page--chapter"' + filterStyle + '><div class="mock-page-tone"></div><div class="mock-line med"></div><div class="mock-line"></div><div class="mock-line short"></div></div>';
+    }
+  }
+
+  function applyPageSepia(val, fromSlider) {
     var clamped = clampSepia(val);
     var rangeEl = document.getElementById("account-page-sepia-range");
     var valEl = document.getElementById("account-page-sepia-val");
-    if (rangeEl) rangeEl.value = String(clamped);
+    var panelEl = document.getElementById("account-sepia-panel");
+    var customTagEl = document.getElementById("account-sepia-custom-tag");
+    if (rangeEl) {
+      rangeEl.value = String(clamped);
+      rangeEl.style.setProperty("--fill", ((clamped / 60) * 100).toFixed(1) + "%");
+    }
     if (valEl) valEl.textContent = clamped + "%";
+    if (panelEl) panelEl.classList.toggle("is-disabled", clamped === 0);
+
+    var presetVal = clamped === 0 ? 0 : (clamped <= 30 ? 20 : 45);
     document.querySelectorAll("[data-page-sepia-set]").forEach(function (btn) {
-      var active = clampSepia(btn.getAttribute("data-page-sepia-set")) === clamped;
+      var active = clampSepia(btn.getAttribute("data-page-sepia-set")) === presetVal;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
+    if (customTagEl) {
+      var isExact = clamped === 0 || clamped === 20 || clamped === 45;
+      customTagEl.hidden = !(fromSlider && !isExact);
+    }
     writeMrvSettingsPatch({ pageSepia: clamped });
+    updateReaderPreview();
   }
 
   function applyReaderMode(mode) {
@@ -88,6 +158,7 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
+    updateReaderPreview();
   }
 
   var savedTheme = "auto";
@@ -102,7 +173,7 @@
   } catch (e) {}
   applyTheme(savedTheme);
   applyReaderTheme(savedReaderTheme);
-  applyPageSepia(savedPageSepia);
+  applyPageSepia(savedPageSepia, true);
   applyReaderMode(savedReaderMode);
 
   darkMedia.addEventListener("change", function () {
@@ -150,7 +221,7 @@
     btn.addEventListener("click", function () {
       var next = clampSepia(btn.getAttribute("data-page-sepia-set"));
       try { localStorage.setItem(PAGE_SEPIA_KEY, String(next)); } catch (e) {}
-      applyPageSepia(next);
+      applyPageSepia(next, false);
     });
   });
 
@@ -159,7 +230,7 @@
     sepiaRangeEl.addEventListener("input", function () {
       var next = clampSepia(sepiaRangeEl.value);
       try { localStorage.setItem(PAGE_SEPIA_KEY, String(next)); } catch (e) {}
-      applyPageSepia(next);
+      applyPageSepia(next, true);
     });
   }
 
