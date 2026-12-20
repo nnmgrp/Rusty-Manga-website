@@ -9,6 +9,7 @@ pub struct Config {
     pub mrv_dist_dir: PathBuf,
     pub cookie_secure: bool,
     pub trust_proxy: bool,
+    pub public_base_url: String,
 }
 
 fn env_flag(name: &str) -> bool {
@@ -37,6 +38,11 @@ impl Config {
             ),
             cookie_secure: env_flag("COOKIE_SECURE"),
             trust_proxy: env_flag("TRUST_PROXY"),
+            public_base_url: env::var("PUBLIC_BASE_URL")
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches('/')
+                .to_string(),
         }
     }
 }

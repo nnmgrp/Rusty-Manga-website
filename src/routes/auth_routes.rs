@@ -652,6 +652,7 @@ mod tests {
             media_dir: std::path::PathBuf::from("."),
             cookie_secure: false,
             trust_proxy: false,
+            public_base_url: String::new(),
             rate_limiter: crate::auth::AuthRateLimiter::default(),
         }
     }

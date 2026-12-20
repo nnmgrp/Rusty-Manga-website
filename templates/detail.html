@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ series.title }} — Читалка{% endblock %}
+{% block og_meta %}
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ series.title }}">
+  <meta property="og:description" content="{{ og_description }}">
+  {% if !og_image.is_empty() %}
+  <meta property="og:image" content="{{ og_image }}">
+  {% endif %}
+  <meta name="twitter:card" content="{{ twitter_card }}">
+{% endblock %}
 {% block content %}
 <header class="topbar">
   <div class="topbar-inner">

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}404 — Страница не найдена{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">404</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    <div class="empty-state">
+      <div class="empty-title">Страница не найдена</div>
+      <div>Возможно, ссылка устарела или страница была удалена.</div>
+      <div style="margin-top:8px">
+        <a href="/" class="btn-primary">В каталог</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

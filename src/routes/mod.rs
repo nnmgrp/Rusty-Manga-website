@@ -21,6 +21,7 @@ pub struct AppState {
     pub media_dir: PathBuf,
     pub cookie_secure: bool,
     pub trust_proxy: bool,
+    pub public_base_url: String,
     pub rate_limiter: AuthRateLimiter,
 }
 

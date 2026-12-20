@@ -1,8 +1,10 @@
 use askama::Template;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
+use axum::Json;
 use serde::Deserialize;
+use serde_json::json;
 use sqlx::FromRow;
 
 use crate::auth::{AuthUser, NavContext, OptionalUser};
@@ -115,12 +117,47 @@ pub struct DetailChapterView {
     pub is_read: bool,
 }
 
+const OG_DESC_MAX_CHARS: usize = 160;
+
+pub fn public_url(base_url: &str, path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let base = base_url.trim().trim_end_matches('/');
+    let rel = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    };
+    if base.is_empty() {
+        rel
+    } else {
+        format!("{base}{rel}")
+    }
+}
+
+pub fn clean_og_description(raw: &str, fallback: &str) -> String {
+    let mut collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        collapsed = fallback.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    if collapsed.chars().count() > OG_DESC_MAX_CHARS {
+        let head: String = collapsed.chars().take(OG_DESC_MAX_CHARS - 1).collect();
+        format!("{}…", head.trim_end())
+    } else {
+        collapsed
+    }
+}
+
 #[derive(Template)]
 #[template(path = "detail.html")]
 struct DetailTemplate {
     nav: NavContext,
     series: SeriesRow,
     cover_url: String,
+    og_description: String,
+    og_image: String,
+    twitter_card: &'static str,
     status_label: &'static str,
     format_label: &'static str,
     genres: Vec<String>,
@@ -218,6 +255,16 @@ pub async fn series_detail(
     let cover_url = thumbs::cover_original_url(&state.media_dir, &series.cover_path);
     let status_label = series.status_label();
     let format_label = series.format_label();
+    let og_description = clean_og_description(
+        &series.description,
+        &format!("{format_label} · {status_label} — читать онлайн"),
+    );
+    let og_image = public_url(&state.public_base_url, &cover_url);
+    let twitter_card = if og_image.is_empty() {
+        "summary"
+    } else {
+        "summary_large_image"
+    };
     let genres = series.genres();
     let nav = NavContext::new("catalog", user.as_ref());
 
@@ -225,6 +272,9 @@ pub async fn series_detail(
         nav,
         series,
         cover_url,
+        og_description,
+        og_image,
+        twitter_card,
         status_label,
         format_label,
         genres,
@@ -245,6 +295,10 @@ struct ReadTemplate {
     chapter_title: String,
     series_slug: String,
     series_title: String,
+    og_title: String,
+    og_description: String,
+    og_image: String,
+    twitter_card: &'static str,
     first_page_url: String,
     is_logged_in: bool,
     user_id: i64,
@@ -274,8 +328,23 @@ pub async fn read_chapter(
     Path(chapter_id): Path<i64>,
 ) -> Response {
     let is_admin = user.as_ref().is_some_and(AuthUser::is_admin);
-    let row = sqlx::query_as::<_, (i64, f64, String, String, String, String, String, String)>(
+    let row = sqlx::query_as::<
+        _,
+        (
+            i64,
+            f64,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        ),
+    >(
         "SELECT c.id, c.number, c.label, c.title, s.slug, s.title, c.status,
+                s.description, s.cover_path,
                 COALESCE((SELECT p.file_path FROM chapter_pages p
                           WHERE p.chapter_id = c.id ORDER BY p.page_index ASC LIMIT 1), '')
          FROM chapters c
@@ -295,6 +364,8 @@ pub async fn read_chapter(
             series_slug,
             series_title,
             status,
+            series_description,
+            series_cover_path,
             first_page_path,
         ))) => {
             if status != "published" && !is_admin {
@@ -304,6 +375,18 @@ pub async fn read_chapter(
                 label
             } else {
                 format!("Глава {}", format_chapter_number(number))
+            };
+            let og_title = format!("{chapter_label} · {series_title}");
+            let og_description = clean_og_description(
+                &series_description,
+                &format!("Читать «{series_title}» — {chapter_label}"),
+            );
+            let cover_rel_url = thumbs::cover_original_url(&state.media_dir, &series_cover_path);
+            let og_image = public_url(&state.public_base_url, &cover_rel_url);
+            let twitter_card = if og_image.is_empty() {
+                "summary"
+            } else {
+                "summary_large_image"
             };
             let first_page_url = safe_media_preload_url(&first_page_path);
             let is_logged_in = user.is_some();
@@ -318,6 +401,10 @@ pub async fn read_chapter(
                 chapter_title: ch_title,
                 series_slug,
                 series_title,
+                og_title,
+                og_description,
+                og_image,
+                twitter_card,
                 first_page_url,
                 is_logged_in,
                 user_id,
@@ -642,5 +729,352 @@ pub async fn history(State(state): State<AppState>, OptionalUser(user): Optional
             format!("Ошибка чтения истории: {err}"),
         )
             .into_response(),
+    }
+}
+
+/* ---------- robots.txt, Atom feed и 404 fallback ---------- */
+
+const ROBOTS_TXT: &str = "\
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /mod
+Disallow: /account
+Disallow: /api/
+Disallow: /login
+Disallow: /register
+";
+
+pub async fn robots_txt() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/plain; charset=utf-8"),
+        )],
+        ROBOTS_TXT,
+    )
+        .into_response()
+}
+
+pub fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn normalize_atom_ts(raw: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return "1970-01-01T00:00:00Z".to_string();
+    }
+    let mut iso = if t.len() >= 19 && t.as_bytes().get(10) == Some(&b' ') {
+        format!("{}T{}", &t[..10], &t[11..])
+    } else {
+        t.to_string()
+    };
+    if !iso.ends_with('Z') && !iso.contains('+') && iso.len() == 19 {
+        iso.push('Z');
+    }
+    iso
+}
+
+#[derive(FromRow)]
+struct FeedChapterRow {
+    id: i64,
+    number: f64,
+    label: String,
+    chapter_title: String,
+    created_at: String,
+    series_title: String,
+}
+
+pub async fn atom_feed(State(state): State<AppState>) -> Response {
+    let rows = match sqlx::query_as::<_, FeedChapterRow>(
+        "SELECT c.id, c.number, c.label, c.title AS chapter_title, c.created_at,
+                s.title AS series_title
+         FROM chapters c
+         JOIN series s ON s.id = c.series_id
+         WHERE c.status = 'published'
+         ORDER BY c.created_at DESC, c.id DESC
+         LIMIT 30",
+    )
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Ошибка формирования ленты: {err}"),
+            )
+                .into_response();
+        }
+    };
+
+    let base = state.public_base_url.trim().trim_end_matches('/');
+    let feed_id = if base.is_empty() {
+        "urn:mrv:feed".to_string()
+    } else {
+        format!("{base}/feed.xml")
+    };
+    let self_href = public_url(base, "/feed.xml");
+    let alt_href = public_url(base, "/");
+
+    let feed_updated = match rows.first() {
+        Some(first) => normalize_atom_ts(&first.created_at),
+        None => sqlx::query_scalar::<_, String>("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string()),
+    };
+
+    let mut xml = String::with_capacity(512 + rows.len() * 320);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+    xml.push_str("<feed xmlns=\"http://www.w3.org/2005/Atom\">\n");
+    xml.push_str("  <title>Читалка — обновления</title>\n");
+    xml.push_str(&format!("  <id>{}</id>\n", xml_escape(&feed_id)));
+    xml.push_str(&format!(
+        "  <link rel=\"self\" type=\"application/atom+xml\" href=\"{}\"/>\n",
+        xml_escape(&self_href)
+    ));
+    xml.push_str(&format!(
+        "  <link rel=\"alternate\" type=\"text/html\" href=\"{}\"/>\n",
+        xml_escape(&alt_href)
+    ));
+    xml.push_str(&format!(
+        "  <updated>{}</updated>\n",
+        xml_escape(&feed_updated)
+    ));
+
+    for row in rows {
+        let chapter_label = if !row.label.trim().is_empty() {
+            row.label.trim().to_string()
+        } else {
+            format!("Глава {}", format_chapter_number(row.number))
+        };
+        let entry_title = if row.chapter_title.trim().is_empty() {
+            format!("{} — {chapter_label}", row.series_title)
+        } else {
+            format!(
+                "{} — {chapter_label}: {}",
+                row.series_title,
+                row.chapter_title.trim()
+            )
+        };
+        let read_path = format!("/read/{}", row.id);
+        let entry_href = public_url(base, &read_path);
+        let entry_id = if base.is_empty() {
+            format!("urn:mrv:chapter:{}", row.id)
+        } else {
+            format!("{base}{read_path}")
+        };
+        let updated = normalize_atom_ts(&row.created_at);
+
+        xml.push_str("  <entry>\n");
+        xml.push_str(&format!("    <id>{}</id>\n", xml_escape(&entry_id)));
+        xml.push_str(&format!(
+            "    <title>{}</title>\n",
+            xml_escape(&entry_title)
+        ));
+        xml.push_str(&format!(
+            "    <link rel=\"alternate\" type=\"text/html\" href=\"{}\"/>\n",
+            xml_escape(&entry_href)
+        ));
+        xml.push_str(&format!(
+            "    <updated>{}</updated>\n",
+            xml_escape(&updated)
+        ));
+        xml.push_str("  </entry>\n");
+    }
+    xml.push_str("</feed>\n");
+
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/atom+xml; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=300"),
+            ),
+        ],
+        xml,
+    )
+        .into_response()
+}
+
+#[derive(Template)]
+#[template(path = "not_found.html")]
+struct NotFoundTemplate {
+    nav: NavContext,
+}
+
+pub async fn not_found_fallback(OptionalUser(user): OptionalUser, uri: Uri) -> Response {
+    let path = uri.path();
+    if path == "/api" || path.starts_with("/api/") {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": {
+                    "code": "not_found",
+                    "message": "Эндпоинт не найден"
+                }
+            })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::NOT_FOUND,
+        HtmlTemplate(NotFoundTemplate {
+            nav: NavContext::new("", user.as_ref()),
+        }),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn test_state(public_base_url: &str) -> AppState {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("run migrations");
+        AppState {
+            pool,
+            media_dir: std::path::PathBuf::from("."),
+            cookie_secure: false,
+            trust_proxy: false,
+            public_base_url: public_base_url.to_string(),
+            rate_limiter: crate::auth::AuthRateLimiter::default(),
+        }
+    }
+
+    async fn body_string(res: Response) -> String {
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        String::from_utf8(bytes.to_vec()).expect("utf-8 body")
+    }
+
+    #[tokio::test]
+    async fn xml_escape_and_atom_feed_escape_special_chars_and_respect_base_url() {
+        assert_eq!(
+            xml_escape(r#"A & B <C> "D" 'E'"#),
+            "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;"
+        );
+
+        let mut state = test_state("").await;
+        sqlx::query(
+            "INSERT INTO series (id, slug, title) VALUES (1, 'sp', 'Том & Джерри <Special>')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO chapters (id, series_id, number, title, status, created_at)
+             VALUES (10, 1, 1, 'Глава \"1\" & финал', 'published', '2026-12-20T05:00:00Z'),
+                    (11, 1, 2, 'Секрет <draft>', 'draft', '2026-12-20T06:00:00Z')",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+        let res = atom_feed(State(state.clone())).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.starts_with("application/atom+xml"));
+        assert_eq!(
+            res.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=300")
+        );
+
+        let body = body_string(res).await;
+        assert!(body.contains(
+            "Том &amp; Джерри &lt;Special&gt; — Глава 1: Глава &quot;1&quot; &amp; финал"
+        ));
+        assert!(body.contains("<id>urn:mrv:chapter:10</id>"));
+        assert!(body.contains("href=\"/read/10\""));
+        assert!(!body.contains("Секрет"));
+
+        state.public_base_url = "https://manga.example.com".to_string();
+        let abs_body = body_string(atom_feed(State(state)).await).await;
+        assert!(abs_body.contains("<id>https://manga.example.com/read/10</id>"));
+        assert!(abs_body.contains("href=\"https://manga.example.com/read/10\""));
+    }
+
+    #[tokio::test]
+    async fn robots_txt_returns_200_and_disallows_service_paths() {
+        let res = robots_txt().await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.starts_with("text/plain"));
+        let body = body_string(res).await;
+        assert!(body.contains("Allow: /"));
+        assert!(body.contains("Disallow: /admin"));
+        assert!(body.contains("Disallow: /mod"));
+        assert!(body.contains("Disallow: /account"));
+        assert!(body.contains("Disallow: /api/"));
+    }
+
+    #[tokio::test]
+    async fn fallback_404_returns_html_for_pages_and_json_for_api() {
+        let html_res =
+            not_found_fallback(OptionalUser(None), Uri::from_static("/no-such-page")).await;
+        assert_eq!(html_res.status(), StatusCode::NOT_FOUND);
+        let html_ct = html_res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(html_ct.starts_with("text/html"));
+        let html_body = body_string(html_res).await;
+        assert!(html_body.contains("Страница не найдена"));
+        assert!(html_body.contains("В каталог"));
+
+        let api_res = not_found_fallback(
+            OptionalUser(None),
+            Uri::from_static("/api/no-such-endpoint"),
+        )
+        .await;
+        assert_eq!(api_res.status(), StatusCode::NOT_FOUND);
+        let api_ct = api_res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(api_ct.starts_with("application/json"));
+        let api_json: serde_json::Value =
+            serde_json::from_str(&body_string(api_res).await).expect("valid json 404");
+        assert_eq!(api_json["ok"], false);
+        assert_eq!(api_json["error"]["code"], "not_found");
     }
 }

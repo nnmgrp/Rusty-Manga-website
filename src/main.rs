@@ -113,6 +113,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         media_dir: cfg.media_dir.clone(),
         cookie_secure: cfg.cookie_secure,
         trust_proxy: cfg.trust_proxy,
+        public_base_url: cfg.public_base_url.clone(),
         rate_limiter: auth::AuthRateLimiter::default(),
     };
 
@@ -155,6 +156,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = Router::new()
         .route("/", get(routes::pages::catalog))
+        .route("/robots.txt", get(routes::pages::robots_txt))
+        .route("/feed.xml", get(routes::pages::atom_feed))
         .route("/manga/{slug}", get(routes::pages::series_detail))
         .route("/read/{chapter_id}", get(routes::pages::read_chapter))
         .route("/library", get(routes::pages::library))
@@ -248,6 +251,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nest_service("/static/mrv", ServeDir::new(&cfg.mrv_dist_dir))
         .nest_service("/static", ServeDir::new("static"))
         .nest_service("/media", ServeDir::new(&cfg.media_dir))
+        .fallback(routes::pages::not_found_fallback)
         .with_state(state)
         .layer(middleware::from_fn(mrv_cache_headers))
         .layer(middleware::from_fn(security_headers))
