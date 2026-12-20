@@ -172,6 +172,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/register", post(routes::auth_routes::register_submit))
         .route("/logout", post(routes::auth_routes::logout_submit))
+        .route("/account", get(routes::auth_routes::account_page))
+        .route(
+            "/account/password",
+            post(routes::auth_routes::change_password_submit),
+        )
+        .route(
+            "/account/logout-all",
+            post(routes::auth_routes::logout_all_submit),
+        )
         .route(
             "/api/chapters/{id}/manifest.json",
             get(routes::reader_api::chapter_manifest),

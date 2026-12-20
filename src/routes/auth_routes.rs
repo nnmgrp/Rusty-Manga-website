@@ -8,9 +8,10 @@ use axum::Form;
 use serde::Deserialize;
 
 use crate::auth::{
-    build_clear_cookie, build_session_cookie, create_session, delete_session_by_headers,
-    dummy_password_hash, hash_password, safe_next_path, session_policy, set_cookie_header_name,
-    verify_csrf_token, verify_password, NavContext, OptionalUser,
+    build_clear_cookie, build_session_cookie, count_active_user_sessions, create_session,
+    delete_all_user_sessions, delete_session_by_headers, dummy_password_hash, hash_password,
+    safe_next_path, session_policy, set_cookie_header_name, verify_csrf_token, verify_password,
+    AuthUser, NavContext, OptionalUser,
 };
 use crate::routes::{AppState, HtmlTemplate};
 
@@ -353,6 +354,227 @@ pub async fn logout_submit(
     res
 }
 
+/* ---------- Безопасность аккаунта ---------- */
+
+#[derive(Deserialize, Default)]
+pub struct AccountQuery {
+    #[serde(default)]
+    pub ok: String,
+}
+
+#[derive(Template)]
+#[template(path = "account.html")]
+struct AccountTemplate {
+    nav: NavContext,
+    username: String,
+    role_label: &'static str,
+    active_sessions: i64,
+    notice_ok: String,
+    notice_err: String,
+}
+
+fn account_role_label(role: &str) -> &'static str {
+    match role {
+        "admin" => "Администратор",
+        "mod" => "Модератор",
+        _ => "Пользователь",
+    }
+}
+
+async fn render_account(
+    state: &AppState,
+    user: &AuthUser,
+    status: StatusCode,
+    notice_ok: &str,
+    notice_err: &str,
+) -> Response {
+    let active_sessions = count_active_user_sessions(&state.pool, user.id).await;
+    (
+        status,
+        HtmlTemplate(AccountTemplate {
+            nav: NavContext::new("account", Some(user)),
+            username: user.username.clone(),
+            role_label: account_role_label(&user.role),
+            active_sessions,
+            notice_ok: notice_ok.to_string(),
+            notice_err: notice_err.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+pub async fn account_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Query(q): Query<AccountQuery>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/account").into_response();
+    };
+    let notice_ok = if q.ok == "password" {
+        "Пароль изменён. Все остальные сессии завершены."
+    } else {
+        ""
+    };
+    render_account(&state, &user, StatusCode::OK, notice_ok, "").await
+}
+
+#[derive(Deserialize)]
+pub struct ChangePasswordForm {
+    #[serde(default)]
+    pub _csrf: String,
+    pub current_password: String,
+    pub new_password: String,
+    pub confirm_password: String,
+}
+
+pub async fn change_password_submit(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<ChangePasswordForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/account").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Неверный CSRF-токен — обновите страницу",
+        )
+            .into_response();
+    }
+    if !state.rate_limiter.allow_password_change(user.id) {
+        return render_account(
+            &state,
+            &user,
+            StatusCode::TOO_MANY_REQUESTS,
+            "",
+            "Слишком много попыток, попробуйте через несколько минут",
+        )
+        .await;
+    }
+    if form.new_password.chars().count() < 6 {
+        return render_account(
+            &state,
+            &user,
+            StatusCode::BAD_REQUEST,
+            "",
+            "Новый пароль должен быть не короче 6 символов",
+        )
+        .await;
+    }
+    if form.new_password != form.confirm_password {
+        return render_account(
+            &state,
+            &user,
+            StatusCode::BAD_REQUEST,
+            "",
+            "Новый пароль и подтверждение не совпадают",
+        )
+        .await;
+    }
+
+    let current_hash: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+            .bind(user.id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some(current_hash) = current_hash else {
+        return Redirect::to("/login?next=/account").into_response();
+    };
+
+    let current_pw = form.current_password;
+    let current_ok =
+        tokio::task::spawn_blocking(move || verify_password(&current_pw, &current_hash))
+            .await
+            .unwrap_or(false);
+    if !current_ok {
+        return render_account(
+            &state,
+            &user,
+            StatusCode::BAD_REQUEST,
+            "",
+            "Неверный текущий пароль",
+        )
+        .await;
+    }
+
+    let new_pw = form.new_password;
+    let new_hash = match tokio::task::spawn_blocking(move || hash_password(&new_pw)).await {
+        Ok(Ok(h)) => h,
+        _ => {
+            return render_account(
+                &state,
+                &user,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "",
+                "Не удалось захэшировать новый пароль",
+            )
+            .await;
+        }
+    };
+
+    let Ok(mut tx) = state.pool.begin_with("BEGIN IMMEDIATE").await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Ошибка БД").into_response();
+    };
+    if sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&new_hash)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+        || sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await
+            .is_err()
+        || tx.commit().await.is_err()
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Ошибка обновления БД").into_response();
+    }
+
+    let policy = session_policy(&user.role, false);
+    let Ok((raw_token, _)) = create_session(&state.pool, user.id, policy.ttl_secs).await else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Пароль изменён, но не удалось создать новую сессию — войдите заново",
+        )
+            .into_response();
+    };
+    let mut res = Redirect::to("/account?ok=password").into_response();
+    res.headers_mut().insert(
+        set_cookie_header_name(),
+        build_session_cookie(&raw_token, state.cookie_secure, policy.max_age_secs),
+    );
+    res
+}
+
+pub async fn logout_all_submit(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<LogoutForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/account").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (
+            StatusCode::FORBIDDEN,
+            "Неверный CSRF-токен — обновите страницу",
+        )
+            .into_response();
+    }
+    let _ = delete_all_user_sessions(&state.pool, user.id).await;
+    let mut res = Redirect::to("/login").into_response();
+    res.headers_mut().insert(
+        set_cookie_header_name(),
+        build_clear_cookie(state.cookie_secure),
+    );
+    res
+}
+
 async fn render_auth_error(
     state: &AppState,
     mode: &'static str,
@@ -651,5 +873,167 @@ mod tests {
             HeaderValue::from_static(" 2001:db8::1 "),
         );
         assert_eq!(client_ip(&headers, Some(&peer), true), "2001:db8::1");
+    }
+
+    #[tokio::test]
+    async fn account_password_change_validates_old_updates_hash_and_rotates_sessions() {
+        let state = test_state_with_users().await;
+        let (old_tok1, csrf) = create_session(&state.pool, 1, USER_SESSION_TTL_SECS)
+            .await
+            .expect("create s1");
+        let (old_tok2, _) = create_session(&state.pool, 1, USER_SESSION_TTL_SECS)
+            .await
+            .expect("create s2");
+        let (other_tok, _) = create_session(&state.pool, 2, STAFF_SESSION_TTL_SECS)
+            .await
+            .expect("create other user session");
+
+        let user = AuthUser {
+            id: 1,
+            username: "reader".to_string(),
+            role: "user".to_string(),
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            csrf_token: csrf.clone(),
+        };
+
+        // Без CSRF -> 403.
+        let no_csrf = change_password_submit(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            Form(ChangePasswordForm {
+                _csrf: String::new(),
+                current_password: "secret123".to_string(),
+                new_password: "newpassword".to_string(),
+                confirm_password: "newpassword".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+
+        // Неверный текущий пароль -> 400, хэш и сессии не меняются.
+        let wrong = change_password_submit(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            Form(ChangePasswordForm {
+                _csrf: csrf.clone(),
+                current_password: "badpassword".to_string(),
+                new_password: "newpassword".to_string(),
+                confirm_password: "newpassword".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(count_active_user_sessions(&state.pool, 1).await, 2);
+
+        // Верный текущий пароль -> обновляет хэш, удаляет все старые сессии и выпускает новую.
+        let ok_res = change_password_submit(
+            State(state.clone()),
+            OptionalUser(Some(user)),
+            Form(ChangePasswordForm {
+                _csrf: csrf,
+                current_password: "secret123".to_string(),
+                new_password: "newpassword".to_string(),
+                confirm_password: "newpassword".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(ok_res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            ok_res
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok()),
+            Some("/account?ok=password")
+        );
+        let set_cookie = ok_res
+            .headers()
+            .get(set_cookie_header_name())
+            .expect("new session cookie")
+            .to_str()
+            .unwrap();
+        assert!(!set_cookie.contains("Max-Age="));
+
+        let stored_hash: String =
+            sqlx::query_scalar("SELECT password_hash FROM users WHERE id = 1")
+                .fetch_one(&state.pool)
+                .await
+                .unwrap();
+        assert!(verify_password("newpassword", &stored_hash));
+        assert!(!verify_password("secret123", &stored_hash));
+
+        let user1_hashes: Vec<String> =
+            sqlx::query_scalar("SELECT token_hash FROM sessions WHERE user_id = 1")
+                .fetch_all(&state.pool)
+                .await
+                .unwrap();
+        assert_eq!(user1_hashes.len(), 1);
+        assert!(!user1_hashes.contains(&crate::auth::hash_token(&old_tok1)));
+        assert!(!user1_hashes.contains(&crate::auth::hash_token(&old_tok2)));
+
+        let user2_hashes: Vec<String> =
+            sqlx::query_scalar("SELECT token_hash FROM sessions WHERE user_id = 2")
+                .fetch_all(&state.pool)
+                .await
+                .unwrap();
+        assert_eq!(user2_hashes, vec![crate::auth::hash_token(&other_tok)]);
+    }
+
+    #[tokio::test]
+    async fn account_logout_all_checks_csrf_and_clears_only_own_sessions() {
+        let state = test_state_with_users().await;
+        let (_, csrf) = create_session(&state.pool, 1, USER_SESSION_TTL_SECS)
+            .await
+            .unwrap();
+        let _ = create_session(&state.pool, 1, USER_SESSION_TTL_SECS)
+            .await
+            .unwrap();
+        let _ = create_session(&state.pool, 2, STAFF_SESSION_TTL_SECS)
+            .await
+            .unwrap();
+
+        let user = AuthUser {
+            id: 1,
+            username: "reader".to_string(),
+            role: "user".to_string(),
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            csrf_token: csrf.clone(),
+        };
+
+        let no_csrf = logout_all_submit(
+            State(state.clone()),
+            OptionalUser(Some(user.clone())),
+            Form(LogoutForm {
+                _csrf: String::new(),
+            }),
+        )
+        .await;
+        assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+        assert_eq!(count_active_user_sessions(&state.pool, 1).await, 2);
+
+        let res = logout_all_submit(
+            State(state.clone()),
+            OptionalUser(Some(user)),
+            Form(LogoutForm { _csrf: csrf }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            res.headers().get("location").and_then(|v| v.to_str().ok()),
+            Some("/login")
+        );
+        let clear_cookie = res
+            .headers()
+            .get(set_cookie_header_name())
+            .expect("clear cookie")
+            .to_str()
+            .unwrap();
+        assert!(clear_cookie.contains("Max-Age=0"));
+
+        assert_eq!(count_active_user_sessions(&state.pool, 1).await, 0);
+        assert_eq!(count_active_user_sessions(&state.pool, 2).await, 1);
     }
 }

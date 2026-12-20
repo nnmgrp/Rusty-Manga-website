@@ -26,6 +26,8 @@ pub const LOGIN_USER_LIMIT: usize = 8;
 pub const LOGIN_WINDOW: Duration = Duration::from_secs(5 * 60);
 pub const REGISTER_IP_LIMIT: usize = 5;
 pub const REGISTER_WINDOW: Duration = Duration::from_secs(15 * 60);
+pub const PASSWORD_CHANGE_LIMIT: usize = 5;
+pub const PASSWORD_CHANGE_WINDOW: Duration = Duration::from_secs(15 * 60);
 const RATE_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +111,20 @@ impl AuthRateLimiter {
             return false;
         }
         state.record(ip_key, REGISTER_WINDOW, now);
+        true
+    }
+
+    pub fn allow_password_change(&self, user_id: i64) -> bool {
+        let now = Instant::now();
+        let key = format!("pwchange:user:{user_id}");
+
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.maybe_prune(now);
+
+        if state.count_active(&key, PASSWORD_CHANGE_WINDOW, now) >= PASSWORD_CHANGE_LIMIT {
+            return false;
+        }
+        state.record(key, PASSWORD_CHANGE_WINDOW, now);
         true
     }
 }
@@ -384,6 +400,25 @@ pub async fn delete_session_by_headers(pool: &SqlitePool, headers: &HeaderMap) {
             .execute(pool)
             .await;
     }
+}
+
+pub async fn delete_all_user_sessions(pool: &SqlitePool, user_id: i64) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+pub async fn count_active_user_sessions(pool: &SqlitePool, user_id: i64) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sessions
+         WHERE user_id = ? AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0)
 }
 
 pub fn build_session_cookie(

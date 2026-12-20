@@ -81,15 +81,17 @@
         </div>
         {% if nav.is_logged_in %}
           <div class="sb-user">
-            <span class="sb-user-avatar" aria-hidden="true">
-              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
-            </span>
-            <span class="sb-user-info">
-              <span class="sb-user-name">{{ nav.username }}</span>
-              {% if !nav.role_label.is_empty() %}
-                <span class="sb-user-role">{{ nav.role_label }}</span>
-              {% endif %}
-            </span>
+            <a href="/account" class="sb-user-link" title="Аккаунт и безопасность">
+              <span class="sb-user-avatar" aria-hidden="true">
+                <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+              </span>
+              <span class="sb-user-info">
+                <span class="sb-user-name">{{ nav.username }}</span>
+                {% if !nav.role_label.is_empty() %}
+                  <span class="sb-user-role">{{ nav.role_label }}</span>
+                {% endif %}
+              </span>
+            </a>
             <form method="post" action="/logout" class="sb-logout-form">
               <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
               <button type="submit" class="sb-logout-btn" title="Выйти" aria-label="Выйти">

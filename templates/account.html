@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Безопасность аккаунта — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Безопасность аккаунта</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    <div class="auth-card">
+      <div class="account-meta">
+        <div><strong>Пользователь:</strong> {{ username }}</div>
+        <div><strong>Роль:</strong> {{ role_label }}</div>
+        <div><strong>Активных сессий:</strong> {{ active_sessions }}</div>
+      </div>
+
+      {% if !notice_ok.is_empty() %}
+        <div class="notice ok">{{ notice_ok }}</div>
+      {% endif %}
+      {% if !notice_err.is_empty() %}
+        <div class="notice err">{{ notice_err }}</div>
+      {% endif %}
+
+      <form method="post" action="/account/password" class="admin-form">
+        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+        <label class="field">
+          <span>Текущий пароль</span>
+          <input type="password" name="current_password" required autocomplete="current-password">
+        </label>
+        <label class="field">
+          <span>Новый пароль</span>
+          <input type="password" name="new_password" required minlength="6" autocomplete="new-password" placeholder="не короче 6 символов">
+        </label>
+        <label class="field">
+          <span>Подтвердите новый пароль</span>
+          <input type="password" name="confirm_password" required minlength="6" autocomplete="new-password">
+        </label>
+        <button type="submit" class="btn-primary">Сменить пароль</button>
+      </form>
+
+      <div class="account-danger">
+        <p class="auth-hint" style="text-align:left;margin:0 0 10px">Завершить все открытые сессии на других браузерах и устройствах.</p>
+        <form method="post" action="/account/logout-all" onsubmit="return confirm('Выйти из аккаунта на всех устройствах?')">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <button type="submit" class="btn-secondary" style="width:100%">Выйти на всех устройствах</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
