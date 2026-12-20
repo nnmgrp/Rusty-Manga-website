@@ -1,57 +1,23 @@
-# manga-site
+# Rusty-Manga-website
 
-Сайт-каталог манги на Rust (Axum + Askama + SQLite/sqlx) и витрина для виджета `<manga-reader>` из соседнего репозитория `../GLM_0.2.0` (GitHub `nnmgrp/Manga-RUST-Viewer`). У сайта собственный `Cargo.lock` и независимые зависимости.
+## Коммиты
 
-## Что уже есть (Этапы 1–3)
-
-- SSR-страницы: каталог `/` (поиск, фильтры, темы), расписание обновлений `/updates`, страница тайтла `/manga/{slug}` (описание, главы, «Читать» / «Продолжить», добавление в библиотеку, оценка 1–10, отметка «прочитано»), библиотека `/library` (вкладки «Все / Читаю / В планах / Прочитано», бейдж непрочитанных), история чтения `/history` (прогресс по главам, очистка истории);
-- страница чтения `/read/{chapter_id}` с `<manga-reader>` (сборка читалки раздаётся с `/static/mrv/`): боевые комментарии через `/api/comments` (`comments-api`, `comments-credentials="same-origin"`, при входе — `comments-me` и `comments-csrf`) и сохранение прогресса по событиям `mrv-page-change` (отправка с задержкой 350 мс) / `mrv-chapter-end` (сразу, `finished: true`);
-- авторизация: регистрация и вход (`argon2`), `HttpOnly`-сессии (`mrv_session`, 30 дней), CSRF-токен на сессию (заголовок `X-CSRF-Token` для API, скрытое поле `_csrf` для форм). Первый зарегистрированный аккаунт автоматически получает роль `admin`; роли `user` / `mod` / `admin`;
-- `/admin` доступна только роли `admin` (гость уходит на `/login?next=/admin`, остальные получают 403): создание тайтлов (обложка, жанры, направление чтения), загрузка глав архивом `.cbz`/`.zip` или пачкой картинок (натуральная сортировка имён, размеры `width`/`height` через `image`), черновики/публикация глав, удаление тайтлов и глав, просмотр загруженного; **редактирование тайтлов** (`/admin/series/{id}/edit`: все поля + замена обложки) и **глав** (`/admin/chapters/{id}/edit`: номер, название, подпись, переводчик, статус);
-- контур модерации для ролей `mod`/`admin` (пункт «Модерация» в навигации):
-  - `/mod/reports` — очередь открытых жалоб `comment_reports` (автор, причина, текст комментария), действия: «Замечаний нет» (resolve), «Отклонить» (dismiss), «Скрыть» и «Удалить» (скрытие/удаление комментария + закрытие жалобы);
-  - `/mod/users` — муты (`muted_until`, 1–3650 дней), снятие мута, бан (с завершением всех сессий пользователя) и разбан;
-  - `/mod/log` — журнал `moderation_log` (последние 200 записей с именами модераторов);
-- `/api/comments` по `COMMENTS-CONTRACT.md`: список с курсорной пагинацией (`pin:id`, лимит 1..50, по умолчанию 20), создание (до 2000 символов, проверка мута), лайки по пользователям (переключатель), закрепление/скрытие/восстановление и удаление с записью в `moderation_log`, жалобы в `comment_reports` без дублей (статус `open`); скрытый текст виден только модераторам, удалённый не отдаётся никому; черновики по прямому ID недоступны гостям (`404`);
-- API прогресса и пользовательских действий: `POST /api/progress`, `POST /manga/{slug}/library`, `POST /manga/{slug}/chapters/{id}/toggle-read`, `POST /history/clear`;
-- CLI-команды: `cargo run -- import <slug> <номер> <папка> [название]` (импорт главы из локальной папки) и `cargo run -- set-role <username> <user|mod|admin>` (смена роли);
-- SQLite-схема (`migrations/0001_init.sql`): пользователи, сессии, библиотека, прогресс, комментарии, лайки, жалобы, журнал модерации.
-
-## Запуск
-
-Нужны Rust (stable) и собранный `dist/` читалки (он уже лежит в `../GLM_0.2.0/dist`; пересобрать: `cd ../GLM_0.2.0 && trunk build --release && cargo run --release -p embed-loader -- dist`).
-
-```bash
-cp .env.example .env   # BIND, DATABASE_URL, MEDIA_DIR, MRV_DIST_DIR, COOKIE_SECURE
-cargo run
-```
-
-`COOKIE_SECURE=false` оставляйте на локальном `http://127.0.0.1:3000`, на проде за HTTPS — `true`.
-
-Сайт поднимется на `http://127.0.0.1:3000/`:
-
-- `/` — каталог;
-- `/updates` — последние опубликованные главы;
-- `/library`, `/history` — библиотека и история чтения (требуют входа);
-- `/login` — вход и регистрация;
-- `/manga/{slug}` — страница тайтла;
-- `/read/{chapter_id}` — чтение;
-- `/mod/reports`, `/mod/users`, `/mod/log` — контур модерации (для ролей `mod`/`admin`);
-- `/admin` — создание тайтлов, загрузка и редактирование глав (только для роли `admin`).
-
-По умолчанию `MRV_DIST_DIR=../GLM_0.2.0/dist`, база — `data/site.db`, медиа — `data/media/` (в `.gitignore`).
-
-## Структура
-
-- `src/main.rs` — роутер Axum, статика `/static`, `/static/mrv`, `/media`, лимиты тела запроса, кэш-заголовки;
-- `src/config.rs`, `src/db.rs` — конфигурация и пул SQLite (WAL, `foreign_keys=ON`, миграции);
-- `src/auth.rs` — `argon2`, сессии (`mrv_session`), CSRF, `OptionalUser`, `NavContext`;
-- `src/models.rs` — строки БД и модели контракта `<manga-reader>`;
-- `src/media.rs` — сохранение обложек/страниц, ZIP/CBZ, натуральная сортировка, размеры изображений, slug;
-- `src/cli.rs` — импорт главы из локальной папки и `set-role`;
-- `src/routes/` — `pages.rs` (SSR: каталог, тайтл, чтение, библиотека, обновления, история), `auth_routes.rs` (вход/регистрация/выход), `reader_api.rs` (манифесты), `user_api.rs` (прогресс, библиотека, отметка «прочитано», очистка истории), `comments.rs` (боевой `/api/comments`), `moderation.rs` (жалобы, пользователи/муты/баны, журнал), `admin.rs` (админка, редактирование);
-- `templates/` — Askama-шаблоны; `static/` — `site.css`, `site.js`.
-
-## Дальше
-
-Возможные следующие шаги: уведомления (при новых главах/событиях модерации), подписка на тайтлы, предпродакшн-усиление (массовая загрузка/редактирование страниц глав, `spawn_blocking` для `argon2` и распаковки ZIP, лимиты размера файлов внутри архивов, периодическая очистка просроченных сессий).
+- `0e0788c` (2026-12-20) — Add switchable inner/page scroll modes to eliminate tablet toolbar jump
+- `d983efa` (2026-12-20) — Redesign mobile 4-tab nav with Menu sheet, clean search bar and pin 100dvh layout
+- `3904de9` (2026-12-20) — Lock read.html body to fixed 100dvh to stop tablet viewport bounce
+- `b365128` (2026-12-20) — Raise thumb decode limit to 512MB and add click-to-zoom full cover on detail page
+- `71fcdbe` (2026-12-20) — Add OpenGraph previews, Atom feed, robots.txt and 404 fallback
+- `67ff1ee` (2026-12-20) — Add check-media CLI command with optional --prune
+- `a4a94e7` (2026-12-20) — Add account password change and logout-all-sessions
+- `47eac19` (2026-12-20) — Add SQLite WAL tuning and hot backup CLI command
+- `f4557e6` (2026-12-20) — Add cover cache-busting, TRUST_PROXY rate-limit IP and security headers
+- `214447e` (2026-12-20) — Add cover thumbnail compression and rebuild-thumbs CLI command
+- `3b11532` (2026-12-20) — Harden auth: rate limits, spawn_blocking Argon2, role-based remember-me and session cleanup
+- `7b2dcd8` (2026-12-20) — Polish read page: comments=closed, sync theme bg, preload and Zen fade-in
+- `b6477e1` (2026-12-20) — Add page comments support to comments API
+- `96a34d7` (2026-12-19) — Fix: stored XSS in ban confirm, cover overwrite deletion, moderation role hierarchy, edit notices and mod UI fixes
+- `e87cab3` (2026-12-19) — Stage 3: moderation hub (reports queue, mutes/bans, audit log) and editing for series and chapters
+- `5f1f174` (2026-12-19) — Fix: count started chapters as unread, gate drafts by role, hide guest unread dots, harden progress fetch and next-path
+- `28fd49e` (2026-12-19) — Stage 2: auth with HttpOnly sessions and CSRF, live comments API, reading progress, library/history/updates, admin role gate
+- `fdff40a` (2026-12-19) — Stage 1: Axum site skeleton, catalog, reader API, admin uploads and CLI import
+- `7d64027` (2026-12-20) — Initial commit
