@@ -602,10 +602,31 @@ pub fn save_series_cover(
 }
 
 /// Создаёт запись главы, пережимает страницы в WebP по пресету и сохраняет их размеры в `chapter_pages`.
+#[allow(clippy::too_many_arguments)]
 pub async fn create_chapter_with_pages(
     pool: &SqlitePool,
     media_dir: &Path,
     series_id: i64,
+    number: f64,
+    label: &str,
+    title: &str,
+    translator: &str,
+    status: &str,
+    pages: Vec<RawUploadFile>,
+    preset: CompressionPreset,
+) -> Result<i64, String> {
+    create_chapter_with_pages_for_team(
+        pool, media_dir, series_id, None, number, label, title, translator, status, pages, preset,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn create_chapter_with_pages_for_team(
+    pool: &SqlitePool,
+    media_dir: &Path,
+    series_id: i64,
+    team_id: Option<i64>,
     number: f64,
     label: &str,
     title: &str,
@@ -641,11 +662,12 @@ pub async fn create_chapter_with_pages(
         .map_err(|e| format!("Ошибка транзакции БД: {e}"))?;
 
     let chapter_id: i64 = sqlx::query_scalar(
-        "INSERT INTO chapters (series_id, number, label, title, translator, status)
-         VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO chapters (series_id, team_id, number, label, title, translator, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
          RETURNING id",
     )
     .bind(series_id)
+    .bind(team_id)
     .bind(number)
     .bind(label.trim())
     .bind(title.trim())

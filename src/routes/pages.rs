@@ -510,6 +510,39 @@ pub struct DetailQuery {
     pub ok: String,
     #[serde(default)]
     pub err: String,
+    #[serde(default)]
+    pub team: String,
+}
+
+#[derive(FromRow)]
+struct ParticipatingTeamDb {
+    id: i64,
+    slug: String,
+    name: String,
+}
+
+pub struct ParticipatingTeamView {
+    pub id: i64,
+    pub name: String,
+    pub href: String,
+}
+
+#[derive(FromRow)]
+struct BranchSummaryDb {
+    team_id: Option<i64>,
+    team_slug: Option<String>,
+    team_name: Option<String>,
+    chapter_count: i64,
+    last_number: Option<f64>,
+    last_label: Option<String>,
+}
+
+pub struct TranslationBranchView {
+    pub key: String,
+    pub name: String,
+    pub chapter_count: i64,
+    pub last_label: String,
+    pub href: String,
 }
 
 #[derive(Template)]
@@ -531,6 +564,12 @@ struct DetailTemplate {
     lib_status: String,
     user_rating: i64,
     can_upload_chapter: bool,
+    branches_enabled: bool,
+    show_branch_picker: bool,
+    active_branch_name: String,
+    branches: Vec<TranslationBranchView>,
+    participating_teams: Vec<ParticipatingTeamView>,
+    upload_teams: Vec<ParticipatingTeamView>,
     notice_ok: String,
     notice_err: String,
 }
@@ -557,22 +596,171 @@ pub async fn series_detail(
         }
     };
 
-    let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
-    let chapters_raw = sqlx::query_as::<_, DetailChapterDb>(
-        "SELECT c.id, c.number, c.label, c.title, c.translator, c.created_at,
-                (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
-                EXISTS(SELECT 1 FROM reading_progress rp
-                       WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
-         FROM chapters c
-         WHERE c.series_id = ? AND c.status = 'published'
-         ORDER BY c.number DESC, c.id DESC",
-    )
-    .bind(viewer_id)
-    .bind(series.id)
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    let teams_enabled = state.is_teams_enabled();
+    let branches_enabled =
+        crate::db::get_setting(&state.pool, "translation_branches_enabled", "0").await == "1";
 
+    let participating_teams: Vec<ParticipatingTeamView> = if teams_enabled {
+        sqlx::query_as::<_, ParticipatingTeamDb>(
+            "SELECT DISTINCT t.id, t.slug, t.name
+             FROM teams t
+             WHERE t.id IN (
+                 SELECT ts.team_id FROM team_series ts WHERE ts.series_id = ?
+                 UNION
+                 SELECT c.team_id FROM chapters c
+                 WHERE c.series_id = ? AND c.status = 'published' AND c.team_id IS NOT NULL
+             )
+             ORDER BY t.name COLLATE NOCASE ASC, t.id ASC",
+        )
+        .bind(series.id)
+        .bind(series.id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| ParticipatingTeamView {
+            href: if branches_enabled {
+                format!("/manga/{}?team={}", series.slug, t.slug)
+            } else {
+                format!("/team/{}", t.slug)
+            },
+            id: t.id,
+            name: t.name,
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
+
+    let mut branches: Vec<TranslationBranchView> = Vec::new();
+    let mut selected_branch_key: Option<String> = None;
+    let mut selected_branch_team_id: Option<Option<i64>> = None;
+    let mut active_branch_name = String::new();
+    let mut show_branch_picker = false;
+
+    if branches_enabled {
+        let summaries = sqlx::query_as::<_, BranchSummaryDb>(
+            "SELECT c.team_id, t.slug AS team_slug, t.name AS team_name,
+                    COUNT(*) AS chapter_count,
+                    (SELECT c2.number FROM chapters c2
+                     WHERE c2.series_id = ? AND c2.status = 'published' AND c2.team_id IS c.team_id
+                     ORDER BY c2.number DESC, c2.id DESC LIMIT 1) AS last_number,
+                    (SELECT c2.label FROM chapters c2
+                     WHERE c2.series_id = ? AND c2.status = 'published' AND c2.team_id IS c.team_id
+                     ORDER BY c2.number DESC, c2.id DESC LIMIT 1) AS last_label
+             FROM chapters c
+             LEFT JOIN teams t ON t.id = c.team_id
+             WHERE c.series_id = ? AND c.status = 'published'
+             GROUP BY c.team_id
+             ORDER BY CASE WHEN c.team_id IS NULL THEN 1 ELSE 0 END, t.name COLLATE NOCASE ASC",
+        )
+        .bind(series.id)
+        .bind(series.id)
+        .bind(series.id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+
+        for b in &summaries {
+            let key = match (b.team_id, b.team_slug.as_deref()) {
+                (Some(_), Some(s)) => s.to_string(),
+                (Some(id), None) => id.to_string(),
+                (None, _) => "site".to_string(),
+            };
+            let name = match (b.team_id, b.team_name.as_deref()) {
+                (Some(_), Some(n)) if !n.trim().is_empty() => n.trim().to_string(),
+                (Some(id), _) => format!("Команда #{id}"),
+                (None, _) => "Без команды (сайт)".to_string(),
+            };
+            let last_label = b
+                .last_label
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    b.last_number
+                        .map(|n| format!("Глава {}", format_chapter_number(n)))
+                })
+                .unwrap_or_default();
+            branches.push(TranslationBranchView {
+                href: format!("/manga/{}?team={}", series.slug, key),
+                key,
+                name,
+                chapter_count: b.chapter_count,
+                last_label,
+            });
+        }
+
+        let team_q = q.team.trim();
+        if !team_q.is_empty() {
+            if let Some(pos) = branches.iter().position(|b| b.key == team_q) {
+                selected_branch_key = Some(branches[pos].key.clone());
+                selected_branch_team_id = Some(summaries[pos].team_id);
+                active_branch_name = branches[pos].name.clone();
+            }
+        } else if branches.len() == 1 {
+            selected_branch_key = Some(branches[0].key.clone());
+            selected_branch_team_id = Some(summaries[0].team_id);
+            active_branch_name = branches[0].name.clone();
+        } else if branches.len() >= 2 {
+            show_branch_picker = true;
+        }
+    }
+
+    let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
+    let chapters_raw = if show_branch_picker {
+        Vec::new()
+    } else if let Some(filter_team) = selected_branch_team_id {
+        match filter_team {
+            Some(tid) => sqlx::query_as::<_, DetailChapterDb>(
+                "SELECT c.id, c.number, c.label, c.title, c.translator, c.created_at,
+                        (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
+                        EXISTS(SELECT 1 FROM reading_progress rp
+                               WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
+                 FROM chapters c
+                 WHERE c.series_id = ? AND c.status = 'published' AND c.team_id = ?
+                 ORDER BY c.number DESC, c.id DESC",
+            )
+            .bind(viewer_id)
+            .bind(series.id)
+            .bind(tid)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default(),
+            None => sqlx::query_as::<_, DetailChapterDb>(
+                "SELECT c.id, c.number, c.label, c.title, c.translator, c.created_at,
+                        (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
+                        EXISTS(SELECT 1 FROM reading_progress rp
+                               WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
+                 FROM chapters c
+                 WHERE c.series_id = ? AND c.status = 'published' AND c.team_id IS NULL
+                 ORDER BY c.number DESC, c.id DESC",
+            )
+            .bind(viewer_id)
+            .bind(series.id)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default(),
+        }
+    } else {
+        sqlx::query_as::<_, DetailChapterDb>(
+            "SELECT c.id, c.number, c.label, c.title, c.translator, c.created_at,
+                    (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
+                    EXISTS(SELECT 1 FROM reading_progress rp
+                           WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
+             FROM chapters c
+             WHERE c.series_id = ? AND c.status = 'published'
+             ORDER BY c.number DESC, c.id DESC",
+        )
+        .bind(viewer_id)
+        .bind(series.id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+    };
+
+    let _ = selected_branch_key;
     let total = chapters_raw.len();
     let read_count = chapters_raw.iter().filter(|c| c.is_read).count();
     let primary_index = if read_count > 0 && read_count < total {
@@ -637,6 +825,41 @@ pub async fn series_detail(
     let genres = series.genres();
     let can_upload_chapter =
         crate::routes::admin::can_upload_to_series(&state, user.as_ref(), series.id).await;
+    let upload_teams: Vec<ParticipatingTeamView> = if can_upload_chapter && teams_enabled {
+        let is_admin = user.as_ref().is_some_and(AuthUser::is_admin);
+        if is_admin {
+            sqlx::query_as::<_, ParticipatingTeamDb>(
+                "SELECT id, slug, name FROM teams WHERE banned_at IS NULL ORDER BY name COLLATE NOCASE ASC",
+            )
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default()
+        } else {
+            sqlx::query_as::<_, ParticipatingTeamDb>(
+                "SELECT t.id, t.slug, t.name
+                 FROM team_series ts
+                 JOIN teams t ON t.id = ts.team_id
+                 JOIN team_members tm ON tm.team_id = ts.team_id
+                 WHERE ts.series_id = ? AND tm.user_id = ?
+                   AND tm.role IN ('owner', 'editor') AND t.banned_at IS NULL
+                 ORDER BY t.name COLLATE NOCASE ASC",
+            )
+            .bind(series.id)
+            .bind(viewer_id)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default()
+        }
+        .into_iter()
+        .map(|t| ParticipatingTeamView {
+            href: format!("/team/{}", t.slug),
+            id: t.id,
+            name: t.name,
+        })
+        .collect()
+    } else {
+        Vec::new()
+    };
     let notice_ok = match q.ok.as_str() {
         "chapter" => "Глава загружена и сжата в WebP.".to_string(),
         _ => String::new(),
@@ -660,6 +883,12 @@ pub async fn series_detail(
         lib_status,
         user_rating,
         can_upload_chapter,
+        branches_enabled,
+        show_branch_picker,
+        active_branch_name,
+        branches,
+        participating_teams,
+        upload_teams,
         notice_ok,
         notice_err: q.err,
     })
@@ -1613,5 +1842,78 @@ mod tests {
             catalog_series_chapters(State(state), OptionalUser(None), Path("nope".to_string()))
                 .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn series_detail_switches_between_branches_when_enabled() {
+        let state = test_state("").await;
+        sqlx::query("INSERT INTO series (id, slug, title) VALUES (1, 'branch-s', 'Ветки')")
+            .execute(&state.pool)
+            .await
+            .expect("series");
+        sqlx::query(
+            "INSERT INTO teams (id, slug, name) VALUES (1, 'alpha-t', 'Альфа'), (2, 'beta-t', 'Бета')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("teams");
+        sqlx::query(
+            "INSERT INTO chapters (id, series_id, team_id, number, label, status)
+             VALUES
+               (10, 1, 1, 1.0, 'A-1', 'published'),
+               (20, 1, 2, 1.0, 'B-1', 'published'),
+               (21, 1, 2, 2.0, 'B-2', 'published')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("chapters");
+
+        // Off by default -> all chapters shown flat.
+        let off = series_detail(
+            State(state.clone()),
+            OptionalUser(None),
+            Path("branch-s".to_string()),
+            Query(DetailQuery::default()),
+        )
+        .await;
+        let off_html = body_string(off).await;
+        assert!(off_html.contains("A-1") && off_html.contains("B-2"));
+        assert!(!off_html.contains("Ветки перевода (2)"));
+
+        // Enable branches -> picker shown first, no mixed chapters.
+        sqlx::query(
+            "INSERT OR REPLACE INTO site_settings (key, value) VALUES ('translation_branches_enabled', '1')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("enable");
+        let picker = series_detail(
+            State(state.clone()),
+            OptionalUser(None),
+            Path("branch-s".to_string()),
+            Query(DetailQuery::default()),
+        )
+        .await;
+        let picker_html = body_string(picker).await;
+        assert!(picker_html.contains("Ветки перевода (2)"));
+        assert!(picker_html.contains("href=\"/manga/branch-s?team=alpha-t\""));
+        assert!(picker_html.contains("href=\"/manga/branch-s?team=beta-t\""));
+        assert!(!picker_html.contains("href=\"/read/10\""));
+
+        // Selecting a branch shows strictly its chapters.
+        let branch_a = series_detail(
+            State(state),
+            OptionalUser(None),
+            Path("branch-s".to_string()),
+            Query(DetailQuery {
+                team: "alpha-t".to_string(),
+                ..DetailQuery::default()
+            }),
+        )
+        .await;
+        let branch_a_html = body_string(branch_a).await;
+        assert!(branch_a_html.contains("Ветка: Альфа (1)"));
+        assert!(branch_a_html.contains("href=\"/read/10\""));
+        assert!(!branch_a_html.contains("href=\"/read/20\""));
     }
 }

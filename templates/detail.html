@@ -114,41 +114,78 @@
       {% if !series.author.is_empty() %}
         <div class="detail-subline">Автор: {{ series.author }}</div>
       {% endif %}
+
+      {% if !participating_teams.is_empty() %}
+        <div class="detail-teams-line">
+          <span class="detail-teams-label">Команды:</span>
+          {% for t in participating_teams %}
+            <a href="{{ t.href }}" class="detail-team-pill">{{ t.name }}</a>
+          {% endfor %}
+        </div>
+      {% endif %}
     </section>
 
     <section class="detail-right">
       <div class="detail-chapters-wrap">
-        <div class="chapters-toolbar">
-          <div class="chapters-summary">Опубликованные главы ({{ chapters.len() }})</div>
-        </div>
-        {% if chapters.is_empty() %}
-          <div class="empty-state" style="padding:40px 16px">
-            <div class="empty-title">Глав пока нет</div>
-            {% if can_upload_chapter %}
-            <div><button type="button" class="btn-secondary" data-open-dialog="#detail-upload-dialog" style="margin-top:8px">+ Добавить главу</button></div>
-            {% endif %}
+        {% if show_branch_picker %}
+          <div class="chapters-toolbar">
+            <div class="chapters-summary">Ветки перевода ({{ branches.len() }})</div>
           </div>
-        {% else %}
-          <div class="chapter-list">
-            {% for ch in chapters %}
-              <div class="chapter-row {% if ch.is_read %}read{% endif %}">
-                <a href="/read/{{ ch.id }}" class="chapter-main">
-                  <span class="chapter-name">{{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}</span>
+          <div class="branch-list">
+            {% for b in branches %}
+              <a href="{{ b.href }}" class="branch-card">
+                <div class="branch-card-main">
+                  <span class="branch-card-name">{{ b.name }}</span>
                   <span class="chapter-meta">
-                    {{ ch.date }}{% if !ch.translator.is_empty() %} · {{ ch.translator }}{% endif %} · {{ ch.page_count }} стр.
+                    Глав: {{ b.chapter_count }}{% if !b.last_label.is_empty() %} · Посл.: {{ b.last_label }}{% endif %}
                   </span>
-                </a>
-                {% if nav.is_logged_in %}
-                  <form method="post" action="/manga/{{ series.slug }}/chapters/{{ ch.id }}/toggle-read">
-                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                    <button type="submit" class="check-btn {% if ch.is_read %}checked{% endif %}" title="{% if ch.is_read %}Отметить непрочитанной{% else %}Отметить прочитанной{% endif %}" aria-label="Переключить «прочитано»">
-                      <svg class="ic" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>
-                    </button>
-                  </form>
-                {% endif %}
-              </div>
+                </div>
+                <span class="branch-card-cta">Открыть →</span>
+              </a>
             {% endfor %}
           </div>
+        {% else %}
+          <div class="chapters-toolbar">
+            <div class="chapters-summary">
+              {% if branches_enabled && branches.len() >= 2 && !active_branch_name.is_empty() %}
+                Ветка: {{ active_branch_name }} ({{ chapters.len() }})
+              {% else %}
+                Опубликованные главы ({{ chapters.len() }})
+              {% endif %}
+            </div>
+            {% if branches_enabled && branches.len() >= 2 %}
+              <a href="/manga/{{ series.slug }}" class="text-btn">← Все ветки</a>
+            {% endif %}
+          </div>
+          {% if chapters.is_empty() %}
+            <div class="empty-state" style="padding:40px 16px">
+              <div class="empty-title">Глав пока нет</div>
+              {% if can_upload_chapter %}
+              <div><button type="button" class="btn-secondary" data-open-dialog="#detail-upload-dialog" style="margin-top:8px">+ Добавить главу</button></div>
+              {% endif %}
+            </div>
+          {% else %}
+            <div class="chapter-list">
+              {% for ch in chapters %}
+                <div class="chapter-row {% if ch.is_read %}read{% endif %}">
+                  <a href="/read/{{ ch.id }}" class="chapter-main">
+                    <span class="chapter-name">{{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}</span>
+                    <span class="chapter-meta">
+                      {{ ch.date }}{% if !ch.translator.is_empty() %} · {{ ch.translator }}{% endif %} · {{ ch.page_count }} стр.
+                    </span>
+                  </a>
+                  {% if nav.is_logged_in %}
+                    <form method="post" action="/manga/{{ series.slug }}/chapters/{{ ch.id }}/toggle-read">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="check-btn {% if ch.is_read %}checked{% endif %}" title="{% if ch.is_read %}Отметить непрочитанной{% else %}Отметить прочитанной{% endif %}" aria-label="Переключить «прочитано»">
+                        <svg class="ic" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
         {% endif %}
       </div>
     </section>
@@ -190,6 +227,19 @@
           <input type="text" name="translator" placeholder="Команда">
         </label>
       </div>
+      {% if !upload_teams.is_empty() && (nav.is_admin || upload_teams.len() > 1) %}
+        <label class="field">
+          <span>Ветка / команда</span>
+          <select name="team_id">
+            {% if nav.is_admin %}
+              <option value="">Без команды (сайт)</option>
+            {% endif %}
+            {% for t in upload_teams %}
+              <option value="{{ t.id }}">{{ t.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+      {% endif %}
       <div class="field">
         <span>Источник страниц</span>
         <div class="anews-seg" role="group" aria-label="Источник страниц">

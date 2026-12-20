@@ -978,6 +978,28 @@
             <input type="checkbox" name="allow_user_team_creation" value="1" {% if allow_user_team_creation %}checked{% endif %}>
             <span>Разрешить пользователям создавать команды</span>
           </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="translation_branches_enabled" value="1" {% if translation_branches_enabled %}checked{% endif %}>
+            <span>Включить ветки переводов (на <code>/manga/{slug}</code> выбор команды, в читалке изолируется только выбранная ветка)</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="teams_can_create_series" value="1" {% if teams_can_create_series %}checked{% endif %}>
+            <span>Разрешить командам создавать новые тайтлы со страницы команды</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="teams_can_upload_chapters" value="1" {% if teams_can_upload_chapters %}checked{% endif %}>
+            <span>Разрешить командам загружать главы в привязанные тайтлы</span>
+          </label>
+          <div class="field-row" style="max-width:620px">
+            <label class="field">
+              <span>Лимит тайтлов команды в сутки (0 — без лимита)</span>
+              <input type="number" name="team_series_limit_day" min="0" max="100" value="{{ team_series_limit_day }}">
+            </label>
+            <label class="field">
+              <span>Лимит глав команды в сутки (0 — без лимита)</span>
+              <input type="number" name="team_chapters_limit_day" min="0" max="500" value="{{ team_chapters_limit_day }}">
+            </label>
+          </div>
           <div>
             <button type="submit" class="btn-primary">Сохранить разделы</button>
           </div>

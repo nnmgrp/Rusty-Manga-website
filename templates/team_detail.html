@@ -82,20 +82,27 @@
     </nav>
 
     {% if active_tab == "library" %}
-      {% if can_edit_content && !available_series.is_empty() %}
-        <section class="admin-card" style="margin-bottom:18px">
-          <form method="post" action="/team/{{ team_slug }}/series/add" class="field-row-check">
-            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <label class="field">
-              <span>Добавить тайтл в библиотеку команды</span>
-              <select name="series_id" required>
-                {% for opt in available_series %}
-                  <option value="{{ opt.id }}">{{ opt.title }} ({{ opt.slug }})</option>
-                {% endfor %}
-              </select>
-            </label>
-            <button type="submit" class="btn-primary forum-composer-submit" style="height:38px">Добавить</button>
-          </form>
+      {% if can_edit_content && (!available_series.is_empty() || can_create_series) %}
+        <section class="admin-card" style="margin-bottom:18px;display:flex;flex-direction:column;gap:12px">
+          {% if !available_series.is_empty() %}
+            <form method="post" action="/team/{{ team_slug }}/series/add" class="field-row-check">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <label class="field">
+                <span>Добавить существующий тайтл в библиотеку команды</span>
+                <select name="series_id" required>
+                  {% for opt in available_series %}
+                    <option value="{{ opt.id }}">{{ opt.title }} ({{ opt.slug }})</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:38px">Добавить</button>
+            </form>
+          {% endif %}
+          {% if can_create_series %}
+            <div style="display:flex;justify-content:flex-end">
+              <button type="button" class="btn-secondary" data-open-dialog="#team-create-series-dialog" style="height:36px">+ Создать новый тайтл</button>
+            </div>
+          {% endif %}
         </section>
       {% endif %}
 
@@ -307,4 +314,65 @@
     {% endif %}
   </div>
 </div>
+{% if can_create_series %}
+<dialog class="anews-dialog acontent-dialog" id="team-create-series-dialog" aria-labelledby="team-create-series-head">
+  <form method="post" action="/team/{{ team_slug }}/series/create" enctype="multipart/form-data" class="anews-dialog-inner">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+    <div class="anews-dialog-head">
+      <h3 id="team-create-series-head">Новый тайтл · {{ team_name }}</h3>
+      <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+    </div>
+    <div class="admin-form">
+      <label class="field">
+        <span>Название *</span>
+        <input type="text" name="title" required placeholder="Название тайтла">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Формат</span>
+          <select name="format">
+            <option value="manga">Манга (RTL)</option>
+            <option value="manhwa">Манхва (Лента)</option>
+            <option value="comic">Комикс (LTR)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Статус</span>
+          <select name="status">
+            <option value="ongoing">Онгоинг</option>
+            <option value="completed">Завершён</option>
+            <option value="hiatus">Пауза</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span>Год</span>
+          <input type="number" name="year" placeholder="2026">
+        </label>
+        <label class="field">
+          <span>Автор</span>
+          <input type="text" name="author" placeholder="Имя автора">
+        </label>
+      </div>
+      <label class="field">
+        <span>Описание</span>
+        <textarea name="description" rows="3" placeholder="Краткий синопсис…"></textarea>
+      </label>
+      <label class="field">
+        <span>Обложка</span>
+        <label class="forum-file-picker file-picker-inline">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+          <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать обложку">Выбрать обложку</span>
+          <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+        </label>
+      </label>
+    </div>
+    <div class="anews-dialog-foot">
+      <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+      <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Создать тайтл</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}

@@ -3887,3 +3887,44 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
   .cat-ch-meta { width: 100%; justify-content: flex-end; }
   .cat-pagination { justify-content: center; text-align: center; }
 }
+
+/* Stage D: Participating teams & translation branches on /manga/{slug} */
+.detail-teams-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.detail-teams-label { color: var(--faint); }
+.detail-team-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.detail-team-pill:hover { border-color: var(--accent); color: var(--accent-strong); }
+.branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.branch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.branch-card:hover { border-color: var(--accent); background: var(--surface-hover); }
+.branch-card-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.branch-card-name { font-size: 14.5px; font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.branch-card-cta { font-size: 13px; font-weight: 600; color: var(--accent-strong); white-space: nowrap; flex-shrink: 0; }

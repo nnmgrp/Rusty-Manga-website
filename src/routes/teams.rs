@@ -265,6 +265,7 @@ struct TeamDetailTemplate {
     series_count: usize,
     can_manage: bool,
     can_edit_content: bool,
+    can_create_series: bool,
     series_list: Vec<TeamSeriesView>,
     available_series: Vec<AvailableSeriesOption>,
     announcements: Vec<TeamAnnouncementView>,
@@ -643,6 +644,10 @@ pub async fn team_detail_page(
     let can_manage = is_site_admin || (!is_banned && my_role.as_deref() == Some("owner"));
     let can_edit_content = is_site_admin
         || (!is_banned && matches!(my_role.as_deref(), Some("owner") | Some("editor")));
+    let teams_can_create_series =
+        crate::db::get_setting(&state.pool, "teams_can_create_series", "0").await == "1";
+    let can_create_series =
+        is_site_admin || (can_edit_content && state.is_teams_enabled() && teams_can_create_series);
 
     let series_rows = sqlx::query_as::<_, TeamSeriesDbRow>(
         "SELECT s.id, s.slug, s.title, s.cover_path,
@@ -776,6 +781,7 @@ pub async fn team_detail_page(
         "created" => "Команда создана.".to_string(),
         "saved" => "Настройки команды сохранены.".to_string(),
         "series_added" => "Тайтл добавлен в библиотеку команды.".to_string(),
+        "series_created" => "Тайтл создан и добавлен в библиотеку команды.".to_string(),
         "series_removed" => "Тайтл убран из библиотеки команды.".to_string(),
         "ann_added" => "Анонс опубликован.".to_string(),
         "ann_deleted" => "Анонс удалён.".to_string(),
@@ -803,6 +809,7 @@ pub async fn team_detail_page(
         series_count: series_list.len(),
         can_manage,
         can_edit_content,
+        can_create_series,
         series_list,
         available_series,
         announcements,
@@ -1233,6 +1240,27 @@ pub async fn add_team_series(
         return (StatusCode::FORBIDDEN, "Нет прав на управление библиотекой").into_response();
     }
     if form.series_id > 0 {
+        if !user.is_admin() {
+            let branches_on =
+                crate::db::get_setting(&state.pool, "translation_branches_enabled", "0").await
+                    == "1";
+            if !branches_on {
+                let claimed_by_other: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM team_series WHERE series_id = ? AND team_id != ?)",
+                )
+                .bind(form.series_id)
+                .bind(team.id)
+                .fetch_one(&state.pool)
+                .await
+                .unwrap_or(false);
+                if claimed_by_other {
+                    let msg =
+                        url_encode("Ветки переводов выключены — нельзя добавлять чужой тайтл.");
+                    return Redirect::to(&format!("/team/{}?tab=library&err={msg}", team.slug))
+                        .into_response();
+                }
+            }
+        }
         let _ = sqlx::query("INSERT OR IGNORE INTO team_series (team_id, series_id) VALUES (?, ?)")
             .bind(team.id)
             .bind(form.series_id)
@@ -1240,6 +1268,84 @@ pub async fn add_team_series(
             .await;
     }
     Redirect::to(&format!("/team/{}?tab=library&ok=series_added", team.slug)).into_response()
+}
+
+/// POST /team/{slug}/series/create — создание нового тайтла от имени команды (при включённом `teams_can_create_series`).
+pub async fn create_team_series(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(slug): Path<String>,
+    multipart: axum::extract::Multipart,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to(&format!("/login?next=/team/{slug}")).into_response();
+    };
+    let Some(team) = load_team_by_slug(&state.pool, &slug).await else {
+        return (StatusCode::NOT_FOUND, "Команда не найдена").into_response();
+    };
+    let my_role = member_role(&state.pool, team.id, user.id).await;
+    let is_team_editor =
+        team.banned_at.is_none() && matches!(my_role.as_deref(), Some("owner") | Some("editor"));
+    if !user.is_admin() {
+        let can_create = state.is_teams_enabled()
+            && crate::db::get_setting(&state.pool, "teams_can_create_series", "0").await == "1";
+        if !can_create || !is_team_editor {
+            return (
+                StatusCode::FORBIDDEN,
+                "Создание тайтлов от имени команды сейчас запрещено или недостаточно прав",
+            )
+                .into_response();
+        }
+        let limit_day = crate::db::get_setting(&state.pool, "team_series_limit_day", "2")
+            .await
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(2)
+            .clamp(0, 100);
+        if limit_day > 0 {
+            let today_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*)
+                 FROM team_series ts
+                 JOIN series s ON s.id = ts.series_id
+                 WHERE ts.team_id = ?
+                   AND s.created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')",
+            )
+            .bind(team.id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
+            if today_count >= limit_day {
+                let msg = url_encode(&format!(
+                    "Достигнут суточный лимит создания тайтлов для команды ({limit_day}/сутки)"
+                ));
+                return Redirect::to(&format!("/team/{}?tab=library&err={msg}", team.slug))
+                    .into_response();
+            }
+        }
+    }
+
+    match crate::routes::admin::insert_series_from_multipart(&state, &user, multipart).await {
+        Ok((series_id, _)) => {
+            let _ =
+                sqlx::query("INSERT OR IGNORE INTO team_series (team_id, series_id) VALUES (?, ?)")
+                    .bind(team.id)
+                    .bind(series_id)
+                    .execute(&state.pool)
+                    .await;
+            Redirect::to(&format!(
+                "/team/{}?tab=library&ok=series_created",
+                team.slug
+            ))
+            .into_response()
+        }
+        Err((StatusCode::FORBIDDEN, msg)) => (StatusCode::FORBIDDEN, msg).into_response(),
+        Err((_, msg)) => Redirect::to(&format!(
+            "/team/{}?tab=library&err={}",
+            team.slug,
+            url_encode(&msg)
+        ))
+        .into_response(),
+    }
 }
 
 /// POST /team/{slug}/series/{series_id}/remove

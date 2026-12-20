@@ -94,6 +94,16 @@ pub struct SiteFlagsForm {
     pub teams_enabled: Option<String>,
     #[serde(default)]
     pub allow_user_team_creation: Option<String>,
+    #[serde(default)]
+    pub translation_branches_enabled: Option<String>,
+    #[serde(default)]
+    pub teams_can_create_series: Option<String>,
+    #[serde(default)]
+    pub teams_can_upload_chapters: Option<String>,
+    #[serde(default)]
+    pub team_series_limit_day: String,
+    #[serde(default)]
+    pub team_chapters_limit_day: String,
 }
 
 #[derive(Deserialize)]
@@ -216,6 +226,11 @@ struct AdminTemplate {
     pending_forum_categories: i64,
     teams_enabled: bool,
     allow_user_team_creation: bool,
+    translation_branches_enabled: bool,
+    teams_can_create_series: bool,
+    teams_can_upload_chapters: bool,
+    team_series_limit_day: i64,
+    team_chapters_limit_day: i64,
     forum_categories: Vec<AdminForumCategoryRow>,
 }
 
@@ -346,6 +361,24 @@ pub async fn admin_page(
     let teams_enabled = state.is_teams_enabled();
     let allow_user_team_creation =
         crate::db::get_setting(&state.pool, "allow_user_team_creation", "0").await == "1";
+    let translation_branches_enabled =
+        crate::db::get_setting(&state.pool, "translation_branches_enabled", "0").await == "1";
+    let teams_can_create_series =
+        crate::db::get_setting(&state.pool, "teams_can_create_series", "0").await == "1";
+    let teams_can_upload_chapters =
+        crate::db::get_setting(&state.pool, "teams_can_upload_chapters", "1").await == "1";
+    let team_series_limit_day = get_setting(&state.pool, "team_series_limit_day", "2")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(2)
+        .clamp(0, 100);
+    let team_chapters_limit_day = get_setting(&state.pool, "team_chapters_limit_day", "10")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(10)
+        .clamp(0, 500);
     let invites = sqlx::query_as::<_, InviteRow>(
         "SELECT code, max_uses, uses, note, revoked_at, created_at
          FROM invite_codes
@@ -414,20 +447,21 @@ pub async fn admin_page(
         pending_forum_categories,
         teams_enabled,
         allow_user_team_creation,
+        translation_branches_enabled,
+        teams_can_create_series,
+        teams_can_upload_chapters,
+        team_series_limit_day,
+        team_chapters_limit_day,
         forum_categories,
     })
     .into_response()
 }
 
-pub async fn create_series(
-    State(state): State<AppState>,
-    OptionalUser(user): OptionalUser,
+pub async fn insert_series_from_multipart(
+    state: &AppState,
+    uploader: &AuthUser,
     mut multipart: Multipart,
-) -> Response {
-    let admin = match require_admin(&user) {
-        Ok(u) => u.clone(),
-        Err(resp) => return resp,
-    };
+) -> Result<(i64, String), (StatusCode, String)> {
     let mut csrf_token = String::new();
     let mut title = String::new();
     let mut slug_input = String::new();
@@ -478,12 +512,14 @@ pub async fn create_series(
         }
     }
 
-    if !verify_csrf_token(&admin, &csrf_token) {
-        return forbidden_csrf();
+    if !verify_csrf_token(uploader, &csrf_token) {
+        return Err((StatusCode::FORBIDDEN, "Неверный CSRF-токен".to_string()));
     }
-
     if title.is_empty() {
-        return redirect_err("Укажите название тайтла");
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Укажите название тайтла".to_string(),
+        ));
     }
 
     let clean_status = match status.as_str() {
@@ -549,19 +585,25 @@ pub async fn create_series(
             .await
             {
                 Ok(Ok(rel)) => rel,
-                Ok(Err(err)) => return redirect_err(&err),
-                Err(_) => return redirect_err("Ошибка обработки обложки"),
+                Ok(Err(err)) => return Err((StatusCode::BAD_REQUEST, err)),
+                Err(_) => {
+                    return Err((
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Ошибка обработки обложки".to_string(),
+                    ))
+                }
             }
         }
         None => String::new(),
     };
 
     let finished = clean_status == "completed";
-    let res = sqlx::query(
+    let res = sqlx::query_scalar::<_, i64>(
         "INSERT INTO series
             (slug, title, alt_titles, description, year, country, status, format,
              reading_direction, default_mode, age_rating, author, genres_json, cover_path, finished)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         RETURNING id",
     )
     .bind(&slug)
     .bind(&title)
@@ -578,12 +620,31 @@ pub async fn create_series(
     .bind(&genres_json)
     .bind(&cover_path)
     .bind(finished)
-    .execute(&state.pool)
+    .fetch_one(&state.pool)
     .await;
 
     match res {
+        Ok(id) => Ok((id, slug)),
+        Err(err) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Ошибка сохранения тайтла: {err}"),
+        )),
+    }
+}
+
+pub async fn create_series(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    multipart: Multipart,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    match insert_series_from_multipart(&state, &admin, multipart).await {
         Ok(_) => Redirect::to("/admin?ok=series").into_response(),
-        Err(err) => redirect_err(&format!("Ошибка сохранения тайтла: {err}")),
+        Err((StatusCode::FORBIDDEN, _)) => forbidden_csrf(),
+        Err((_, msg)) => redirect_err(&msg),
     }
 }
 
@@ -602,6 +663,11 @@ pub async fn can_upload_to_series(
         return true;
     }
     if !state.is_teams_enabled() {
+        return false;
+    }
+    let allowed_setting =
+        crate::db::get_setting(&state.pool, "teams_can_upload_chapters", "1").await == "1";
+    if !allowed_setting {
         return false;
     }
     let allowed: bool = sqlx::query_scalar(
@@ -624,6 +690,63 @@ pub async fn can_upload_to_series(
     allowed
 }
 
+async fn resolve_uploader_team_id(
+    pool: &sqlx::SqlitePool,
+    uploader: &AuthUser,
+    series_id: i64,
+    requested_team_id: Option<i64>,
+) -> Option<i64> {
+    if uploader.is_admin() {
+        if let Some(tid) = requested_team_id {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM teams WHERE id = ?)")
+                    .bind(tid)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap_or(false);
+            return exists.then_some(tid);
+        }
+        return None;
+    }
+    if let Some(tid) = requested_team_id {
+        let valid: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM team_series ts
+                JOIN teams t ON t.id = ts.team_id
+                JOIN team_members tm ON tm.team_id = ts.team_id
+                WHERE ts.series_id = ? AND ts.team_id = ?
+                  AND tm.user_id = ? AND tm.role IN ('owner', 'editor') AND t.banned_at IS NULL
+            )",
+        )
+        .bind(series_id)
+        .bind(tid)
+        .bind(uploader.id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(false);
+        if valid {
+            return Some(tid);
+        }
+    }
+    sqlx::query_scalar(
+        "SELECT ts.team_id
+         FROM team_series ts
+         JOIN teams t ON t.id = ts.team_id
+         JOIN team_members tm ON tm.team_id = ts.team_id
+         WHERE ts.series_id = ? AND tm.user_id = ?
+           AND tm.role IN ('owner', 'editor') AND t.banned_at IS NULL
+         ORDER BY ts.added_at ASC, ts.team_id ASC
+         LIMIT 1",
+    )
+    .bind(series_id)
+    .bind(uploader.id)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+}
+
 async fn handle_chapter_upload(
     state: AppState,
     uploader: AuthUser,
@@ -634,6 +757,7 @@ async fn handle_chapter_upload(
 ) -> Response {
     let mut csrf_token = String::new();
     let mut series_id_str = String::new();
+    let mut team_id_str = String::new();
     let mut number_str = String::new();
     let mut label = String::new();
     let mut title = String::new();
@@ -665,6 +789,7 @@ async fn handle_chapter_upload(
                 }
             }
             "series_id" => series_id_str = field.text().await.unwrap_or_default(),
+            "team_id" => team_id_str = field.text().await.unwrap_or_default(),
             "number" => number_str = field.text().await.unwrap_or_default(),
             "label" => label = field.text().await.unwrap_or_default(),
             "title" => title = field.text().await.unwrap_or_default(),
@@ -691,6 +816,37 @@ async fn handle_chapter_upload(
             Err(_) => return err_redir("Выберите тайтл"),
         },
     };
+    let requested_team_id = team_id_str.trim().parse::<i64>().ok().filter(|&v| v > 0);
+    let resolved_team_id =
+        resolve_uploader_team_id(&state.pool, &uploader, series_id, requested_team_id).await;
+
+    if !uploader.is_admin() {
+        let Some(tid) = resolved_team_id else {
+            return err_redir("Команда не привязана к этому тайтлу");
+        };
+        let limit_day = get_setting(&state.pool, "team_chapters_limit_day", "10")
+            .await
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(10)
+            .clamp(0, 500);
+        if limit_day > 0 {
+            let today_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM chapters
+                 WHERE team_id = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')",
+            )
+            .bind(tid)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
+            if today_count >= limit_day {
+                return err_redir(&format!(
+                    "Достигнут суточный лимит загрузки глав для команды ({limit_day}/сутки)"
+                ));
+            }
+        }
+    }
+
     let Ok(number) = number_str.trim().replace(',', ".").parse::<f64>() else {
         return err_redir("Укажите корректный номер главы (например, 1 или 12.5)");
     };
@@ -710,10 +866,11 @@ async fn handle_chapter_upload(
     let preset =
         media::CompressionPreset::parse(&preset_str).unwrap_or(media::CompressionPreset::Standard);
 
-    match media::create_chapter_with_pages(
+    match media::create_chapter_with_pages_for_team(
         &state.pool,
         &state.media_dir,
         series_id,
+        resolved_team_id,
         number,
         &label,
         &title,
@@ -1430,6 +1587,35 @@ pub async fn update_site_flags(
     } else {
         "0"
     };
+    let branches_val = if form.translation_branches_enabled.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let team_series_val = if form.teams_can_create_series.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let team_chapters_val = if form.teams_can_upload_chapters.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let team_series_limit = form
+        .team_series_limit_day
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(2)
+        .clamp(0, 100)
+        .to_string();
+    let team_chapters_limit = form
+        .team_chapters_limit_day
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(10)
+        .clamp(0, 500)
+        .to_string();
     let max_images = form
         .forum_max_images
         .trim()
@@ -1481,6 +1667,11 @@ pub async fn update_site_flags(
     let _ = set_setting(&state.pool, "forum_category_limit_week", &cat_week).await;
     let _ = set_setting(&state.pool, "teams_enabled", teams_val).await;
     let _ = set_setting(&state.pool, "allow_user_team_creation", team_create_val).await;
+    let _ = set_setting(&state.pool, "translation_branches_enabled", branches_val).await;
+    let _ = set_setting(&state.pool, "teams_can_create_series", team_series_val).await;
+    let _ = set_setting(&state.pool, "teams_can_upload_chapters", team_chapters_val).await;
+    let _ = set_setting(&state.pool, "team_series_limit_day", &team_series_limit).await;
+    let _ = set_setting(&state.pool, "team_chapters_limit_day", &team_chapters_limit).await;
     state.refresh_feature_flags().await;
     Redirect::to("/admin?tab=settings&ok=flags").into_response()
 }
@@ -1726,5 +1917,21 @@ mod tests {
             .await
             .unwrap();
         assert!(!can_upload_to_series(&state, Some(&mk_user(owner_id, "user")), series_id).await);
+
+        // Разбаним и проверим флаг teams_can_upload_chapters
+        sqlx::query("UPDATE teams SET banned_at = NULL WHERE id = ?")
+            .bind(team_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT OR REPLACE INTO site_settings (key, value) VALUES ('teams_can_upload_chapters', '0')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert!(can_upload_to_series(&state, Some(&mk_user(admin_id, "admin")), series_id).await);
+        assert!(!can_upload_to_series(&state, Some(&mk_user(owner_id, "user")), series_id).await);
+        assert!(!can_upload_to_series(&state, Some(&mk_user(editor_id, "user")), series_id).await);
     }
 }

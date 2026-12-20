@@ -137,6 +137,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/manga/{slug}/chapters",
             post(routes::admin::upload_chapter_for_series),
         )
+        .route(
+            "/team/{slug}/series/create",
+            post(routes::teams::create_team_series),
+        )
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
 
     let avatar_upload_routes = Router::new()
