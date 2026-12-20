@@ -106,6 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pool,
         media_dir: cfg.media_dir.clone(),
         cookie_secure: cfg.cookie_secure,
+        trust_proxy: cfg.trust_proxy,
         rate_limiter: auth::AuthRateLimiter::default(),
     };
 
@@ -234,6 +235,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nest_service("/media", ServeDir::new(&cfg.media_dir))
         .with_state(state)
         .layer(middleware::from_fn(mrv_cache_headers))
+        .layer(middleware::from_fn(security_headers))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http());
 
@@ -260,6 +262,24 @@ fn is_loopback_bind(bind: &str) -> bool {
         .unwrap_or(bind)
         .trim_matches(|c| c == '[' || c == ']');
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    res
 }
 
 async fn mrv_cache_headers(req: Request, next: Next) -> Response {

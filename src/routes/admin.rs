@@ -541,7 +541,7 @@ pub async fn edit_series_page(
         return (StatusCode::NOT_FOUND, "Тайтл не найден").into_response();
     };
     let genres_joined = series.genres().join(", ");
-    let cover_url = series.cover_url();
+    let cover_url = thumbs::cover_original_url(&state.media_dir, &series.cover_path);
     let notice_ok = if q.ok == "saved" {
         "Изменения сохранены.".to_string()
     } else {

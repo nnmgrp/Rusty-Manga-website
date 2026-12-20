@@ -957,6 +957,7 @@ mod tests {
             pool,
             media_dir: std::path::PathBuf::from("."),
             cookie_secure: false,
+            trust_proxy: false,
             rate_limiter: crate::auth::AuthRateLimiter::default(),
         }
     }

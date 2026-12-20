@@ -69,17 +69,36 @@ pub fn thumb_rel_path(cover_rel: &str) -> Option<String> {
     })
 }
 
-/// Возвращает URL миниатюры, если файл существует; иначе откатывается на оригинал.
+fn versioned_media_url(media_dir: &Path, rel: &str) -> String {
+    match fs::metadata(media_dir.join(rel))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+    {
+        Some(dur) => format!("/media/{rel}?v={}", dur.as_secs()),
+        None => format!("/media/{rel}"),
+    }
+}
+
+/// Возвращает URL миниатюры с `?v=<mtime>`, если файл существует; иначе откатывается на оригинал.
 pub fn cover_display_url(media_dir: &Path, cover_rel: &str) -> String {
     let Some(rel) = safe_media_rel(cover_rel) else {
         return String::new();
     };
     if let Some(thumb_rel) = thumb_rel_path(&rel) {
         if media_dir.join(&thumb_rel).is_file() {
-            return format!("/media/{thumb_rel}");
+            return versioned_media_url(media_dir, &thumb_rel);
         }
     }
-    format!("/media/{rel}")
+    versioned_media_url(media_dir, &rel)
+}
+
+/// Возвращает URL оригинала обложки с `?v=<mtime>` для крупного превью (страница тайтла/админка).
+pub fn cover_original_url(media_dir: &Path, cover_rel: &str) -> String {
+    let Some(rel) = safe_media_rel(cover_rel) else {
+        return String::new();
+    };
+    versioned_media_url(media_dir, &rel)
 }
 
 /// Декодирует изображение с лимитами от decompression bomb, уменьшает без апскейла
@@ -412,9 +431,20 @@ mod tests {
         assert_eq!(first.rebuilt, 1);
         assert_eq!(first.skipped, 0);
         assert_eq!(first.errors, 1);
-        assert_eq!(
-            cover_display_url(&dir, &rel),
-            "/media/covers/sample.thumb.jpg"
+        let thumb_url = cover_display_url(&dir, &rel);
+        assert!(
+            thumb_url.starts_with("/media/covers/sample.thumb.jpg?v="),
+            "unexpected thumb_url: {thumb_url}"
+        );
+        let orig_url = cover_original_url(&dir, &rel);
+        assert!(
+            orig_url.starts_with("/media/covers/sample.png?v="),
+            "unexpected orig_url: {orig_url}"
+        );
+        let v_suffix = thumb_url.split("?v=").nth(1).expect("version query");
+        assert!(
+            !v_suffix.is_empty() && v_suffix.bytes().all(|b| b.is_ascii_digit()),
+            "expected numeric unix timestamp in ?v=, got {v_suffix}"
         );
 
         let thumb_path = dir.join("covers/sample.thumb.jpg");
@@ -434,7 +464,11 @@ mod tests {
         assert!(mtime_after >= mtime_before);
 
         remove_thumb_for_cover(&dir, &rel);
-        assert_eq!(cover_display_url(&dir, &rel), "/media/covers/sample.png");
+        let fallback_url = cover_display_url(&dir, &rel);
+        assert!(
+            fallback_url.starts_with("/media/covers/sample.png?v="),
+            "unexpected fallback_url: {fallback_url}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

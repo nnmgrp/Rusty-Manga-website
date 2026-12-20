@@ -20,6 +20,7 @@ pub struct AppState {
     pub pool: SqlitePool,
     pub media_dir: PathBuf,
     pub cookie_secure: bool,
+    pub trust_proxy: bool,
     pub rate_limiter: AuthRateLimiter,
 }
 

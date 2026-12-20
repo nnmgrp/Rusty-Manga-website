@@ -215,7 +215,7 @@ pub async fn series_detail(
         None => (String::new(), 0),
     };
 
-    let cover_url = series.cover_url();
+    let cover_url = thumbs::cover_original_url(&state.media_dir, &series.cover_path);
     let status_label = series.status_label();
     let format_label = series.format_label();
     let genres = series.genres();

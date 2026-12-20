@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use askama::Template;
 use axum::extract::{ConnectInfo, Extension, Query, State};
@@ -79,19 +79,46 @@ fn is_remember_checked(raw: Option<&str>) -> bool {
     }
 }
 
-fn client_ip(ext: Option<&Extension<ConnectInfo<SocketAddr>>>) -> String {
+fn parse_header_ip(raw: Option<&str>) -> Option<String> {
+    raw?.trim().parse::<IpAddr>().ok().map(|ip| ip.to_string())
+}
+
+fn client_ip(
+    headers: &HeaderMap,
+    ext: Option<&Extension<ConnectInfo<SocketAddr>>>,
+    trust_proxy: bool,
+) -> String {
+    if trust_proxy {
+        if let Some(ip) = parse_header_ip(
+            headers
+                .get("cf-connecting-ip")
+                .and_then(|v| v.to_str().ok()),
+        ) {
+            return ip;
+        }
+        if let Some(first_xff) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+        {
+            if let Some(ip) = parse_header_ip(Some(first_xff)) {
+                return ip;
+            }
+        }
+    }
     ext.map(|Extension(ConnectInfo(addr))| addr.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string())
 }
 
 pub async fn login_submit(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ext: Option<Extension<ConnectInfo<SocketAddr>>>,
     Form(form): Form<LoginForm>,
 ) -> Response {
     let username = form.username.trim().to_string();
     let next = safe_next_path(&form.next).to_string();
-    let ip = client_ip(ext.as_ref());
+    let ip = client_ip(&headers, ext.as_ref(), state.trust_proxy);
     if !state.rate_limiter.allow_login(&ip, &username) {
         return render_auth_status(
             &state,
@@ -176,12 +203,13 @@ pub struct RegisterForm {
 
 pub async fn register_submit(
     State(state): State<AppState>,
+    headers: HeaderMap,
     ext: Option<Extension<ConnectInfo<SocketAddr>>>,
     Form(form): Form<RegisterForm>,
 ) -> Response {
     let username = form.username.trim().to_string();
     let next = safe_next_path(&form.next).to_string();
-    let ip = client_ip(ext.as_ref());
+    let ip = client_ip(&headers, ext.as_ref(), state.trust_proxy);
     if !state.rate_limiter.allow_register(&ip) {
         return render_auth_status(
             &state,
@@ -401,6 +429,7 @@ mod tests {
             pool,
             media_dir: std::path::PathBuf::from("."),
             cookie_secure: false,
+            trust_proxy: false,
             rate_limiter: crate::auth::AuthRateLimiter::default(),
         }
     }
@@ -452,6 +481,7 @@ mod tests {
             let ip: SocketAddr = format!("10.0.0.{}:4000", idx + 1).parse().unwrap();
             let res = login_submit(
                 State(state.clone()),
+                HeaderMap::new(),
                 Some(Extension(ConnectInfo(ip))),
                 Form(LoginForm {
                     username: username.to_string(),
@@ -502,6 +532,7 @@ mod tests {
         for i in 0..LOGIN_IP_LIMIT {
             let res = login_submit(
                 State(state.clone()),
+                HeaderMap::new(),
                 Some(Extension(ConnectInfo(ip))),
                 Form(LoginForm {
                     username: format!("missing-{i}"),
@@ -515,6 +546,7 @@ mod tests {
         }
         let blocked = login_submit(
             State(state.clone()),
+            HeaderMap::new(),
             Some(Extension(ConnectInfo(ip))),
             Form(LoginForm {
                 username: "missing-over".to_string(),
@@ -530,6 +562,7 @@ mod tests {
             let other_ip: SocketAddr = format!("198.51.100.{}:12345", i + 1).parse().unwrap();
             let res = login_submit(
                 State(state.clone()),
+                HeaderMap::new(),
                 Some(Extension(ConnectInfo(other_ip))),
                 Form(LoginForm {
                     username: "Nobody".to_string(),
@@ -544,6 +577,7 @@ mod tests {
         let fresh_ip: SocketAddr = "203.0.113.9:12345".parse().unwrap();
         let blocked_user = login_submit(
             State(state.clone()),
+            HeaderMap::new(),
             Some(Extension(ConnectInfo(fresh_ip))),
             Form(LoginForm {
                 username: "nobody".to_string(),
@@ -578,5 +612,44 @@ mod tests {
             .await
             .expect("fetch remaining");
         assert_eq!(remaining, vec!["active-1".to_string()]);
+    }
+
+    #[test]
+    fn client_ip_respects_trust_proxy_and_validates_headers() {
+        use axum::http::HeaderValue;
+        let peer = Extension(ConnectInfo("127.0.0.1:4000".parse::<SocketAddr>().unwrap()));
+
+        let mut headers = HeaderMap::new();
+        headers.insert("cf-connecting-ip", HeaderValue::from_static("198.51.100.7"));
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.5, 10.0.0.1"),
+        );
+
+        // При trust_proxy = false прокси-заголовки полностью игнорируются.
+        assert_eq!(client_ip(&headers, Some(&peer), false), "127.0.0.1");
+        assert_eq!(client_ip(&headers, None, false), "unknown");
+
+        // При trust_proxy = true приоритет у валидного CF-Connecting-IP.
+        assert_eq!(client_ip(&headers, Some(&peer), true), "198.51.100.7");
+
+        // Мусор в CF-Connecting-IP отбрасывается -> берётся первый валидный IP из X-Forwarded-For.
+        headers.insert("cf-connecting-ip", HeaderValue::from_static("not-an-ip"));
+        assert_eq!(client_ip(&headers, Some(&peer), true), "203.0.113.5");
+
+        // Мусор в обоих заголовках -> откат на ConnectInfo.
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("garbage, 1.2.3.4"),
+        );
+        assert_eq!(client_ip(&headers, Some(&peer), true), "127.0.0.1");
+        assert_eq!(client_ip(&headers, None, true), "unknown");
+
+        // Валидный IPv6 тоже поддерживается.
+        headers.insert(
+            "cf-connecting-ip",
+            HeaderValue::from_static(" 2001:db8::1 "),
+        );
+        assert_eq!(client_ip(&headers, Some(&peer), true), "2001:db8::1");
     }
 }
