@@ -2,8 +2,21 @@
   "use strict";
 
   var THEME_KEY = "manga_site_theme";
+  var READER_THEME_KEY = "manga_site_reader_theme";
+  var READER_MODE_KEY = "manga_site_reader_mode";
+  var MRV_SETTINGS_KEY = "mrv:settings:v1";
   var SIDEBAR_KEY = "manga_site_sidebar_collapsed";
   var darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function writeMrvTheme(val) {
+    try {
+      var raw = localStorage.getItem(MRV_SETTINGS_KEY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      if (!parsed || typeof parsed !== "object") parsed = {};
+      parsed.theme = val;
+      localStorage.setItem(MRV_SETTINGS_KEY, JSON.stringify(parsed));
+    } catch (e) {}
+  }
 
   function applyTheme(pref) {
     var eff = pref === "auto" ? (darkMedia.matches ? "dark" : "light") : pref;
@@ -14,10 +27,51 @@
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
+    var cycleBtn = document.getElementById("sb-theme-cycle-btn");
+    if (cycleBtn) {
+      cycleBtn.setAttribute("data-theme-pref", pref);
+      var label = pref === "auto" ? "Тема: Авто" : (pref === "light" ? "Тема: Светлая" : "Тема: Тёмная");
+      cycleBtn.setAttribute("title", label + " (нажмите для смены)");
+      cycleBtn.setAttribute("aria-label", label);
+    }
+    var rPref = "sync";
+    try { rPref = localStorage.getItem(READER_THEME_KEY) || "sync"; } catch (e) {}
+    if (rPref === "sync") {
+      writeMrvTheme(eff);
+    }
   }
 
-  var savedTheme = localStorage.getItem(THEME_KEY) || "auto";
+  function applyReaderTheme(rPref) {
+    document.querySelectorAll("[data-reader-theme-set]").forEach(function (btn) {
+      var active = btn.getAttribute("data-reader-theme-set") === rPref;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    var sitePref = "auto";
+    try { sitePref = localStorage.getItem(THEME_KEY) || "auto"; } catch (e) {}
+    var effSite = sitePref === "auto" ? (darkMedia.matches ? "dark" : "light") : sitePref;
+    writeMrvTheme(rPref === "sync" ? effSite : rPref);
+  }
+
+  function applyReaderMode(mode) {
+    document.querySelectorAll("[data-reader-mode-set]").forEach(function (btn) {
+      var active = btn.getAttribute("data-reader-mode-set") === mode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+
+  var savedTheme = "auto";
+  var savedReaderTheme = "sync";
+  var savedReaderMode = "auto";
+  try {
+    savedTheme = localStorage.getItem(THEME_KEY) || "auto";
+    savedReaderTheme = localStorage.getItem(READER_THEME_KEY) || "sync";
+    savedReaderMode = localStorage.getItem(READER_MODE_KEY) || "auto";
+  } catch (e) {}
   applyTheme(savedTheme);
+  applyReaderTheme(savedReaderTheme);
+  applyReaderMode(savedReaderMode);
 
   darkMedia.addEventListener("change", function () {
     if ((localStorage.getItem(THEME_KEY) || "auto") === "auto") {
@@ -28,8 +82,35 @@
   document.querySelectorAll("[data-theme-set]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var next = btn.getAttribute("data-theme-set");
-      localStorage.setItem(THEME_KEY, next);
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
       applyTheme(next);
+    });
+  });
+
+  var cycleBtnEl = document.getElementById("sb-theme-cycle-btn");
+  if (cycleBtnEl) {
+    cycleBtnEl.addEventListener("click", function () {
+      var cur = "auto";
+      try { cur = localStorage.getItem(THEME_KEY) || "auto"; } catch (e) {}
+      var next = cur === "auto" ? "light" : (cur === "light" ? "dark" : "auto");
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+      applyTheme(next);
+    });
+  }
+
+  document.querySelectorAll("[data-reader-theme-set]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var next = btn.getAttribute("data-reader-theme-set") || "sync";
+      try { localStorage.setItem(READER_THEME_KEY, next); } catch (e) {}
+      applyReaderTheme(next);
+    });
+  });
+
+  document.querySelectorAll("[data-reader-mode-set]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var next = btn.getAttribute("data-reader-mode-set") || "auto";
+      try { localStorage.setItem(READER_MODE_KEY, next); } catch (e) {}
+      applyReaderMode(next);
     });
   });
 

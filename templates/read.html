@@ -13,12 +13,18 @@
   <script>
     (function () {
       var pref = 'auto';
+      var readerPref = 'sync';
       try {
         pref = localStorage.getItem('manga_site_theme') || 'auto';
+        readerPref = localStorage.getItem('manga_site_reader_theme') || 'sync';
       } catch (e) {}
       var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      var eff = (pref === 'light' || pref === 'dark') ? pref : (dark ? 'dark' : 'light');
-      document.documentElement.setAttribute('data-theme', eff);
+      var effSite = (pref === 'light' || pref === 'dark') ? pref : (dark ? 'dark' : 'light');
+      var effReader = (readerPref === 'light' || readerPref === 'sepia' || readerPref === 'dark' || readerPref === 'amoled') ? readerPref : effSite;
+      document.documentElement.setAttribute('data-theme', effReader);
+      window.__mrvInitialTheme = effReader;
+      window.__mrvSiteThemePref = pref;
+      window.__mrvReaderThemePref = readerPref;
     })();
   </script>
   <style>
@@ -26,8 +32,16 @@
       --mrv-boot-bg: #0c0d11;
       color-scheme: dark;
     }
+    html[data-theme="amoled"] {
+      --mrv-boot-bg: #000000;
+      color-scheme: dark;
+    }
     html[data-theme="light"] {
       --mrv-boot-bg: #f3f3f6;
+      color-scheme: light;
+    }
+    html[data-theme="sepia"] {
+      --mrv-boot-bg: #f4efe2;
       color-scheme: light;
     }
     html {
@@ -86,13 +100,80 @@
   <script>
     (function () {
       var reader = document.getElementById('reader');
-      var theme = null;
-      try {
-        theme = localStorage.getItem('manga_site_theme');
-      } catch (e) {}
-      if (theme === 'light' || theme === 'dark' || theme === 'auto') {
-        reader.setAttribute('theme', theme);
+      var SETTINGS_KEY = 'mrv:settings:v1';
+      var initialReaderTheme = window.__mrvInitialTheme || 'light';
+
+      function patchMrvTheme(themeVal) {
+        try {
+          var raw = localStorage.getItem(SETTINGS_KEY);
+          var parsed = raw ? JSON.parse(raw) : {};
+          if (!parsed || typeof parsed !== 'object') parsed = {};
+          if (parsed.theme !== themeVal) {
+            parsed.theme = themeVal;
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+          }
+        } catch (e) {}
       }
+
+      reader.setAttribute('theme', initialReaderTheme);
+      patchMrvTheme(initialReaderTheme);
+
+      try {
+        var readerMode = localStorage.getItem('manga_site_reader_mode') || 'auto';
+        if (readerMode === 'single' || readerMode === 'feed' || readerMode === 'double') {
+          reader.setAttribute('mode', readerMode);
+        }
+      } catch (e) {}
+
+      // Если тема сайта "auto", а фон читалки синхронизирован — реагируем на смену темы ОС.
+      if (window.matchMedia) {
+        var mql = window.matchMedia('(prefers-color-scheme: dark)');
+        var onOsThemeChange = function () {
+          try {
+            var sp = localStorage.getItem('manga_site_theme') || 'auto';
+            var rp = localStorage.getItem('manga_site_reader_theme') || 'sync';
+            if (sp === 'auto' && rp === 'sync') {
+              var next = mql.matches ? 'dark' : 'light';
+              document.documentElement.setAttribute('data-theme', next);
+              reader.setAttribute('theme', next);
+              patchMrvTheme(next);
+              initialReaderTheme = next;
+            }
+          } catch (e) {}
+        };
+        if (mql.addEventListener) mql.addEventListener('change', onOsThemeChange);
+      }
+
+      // Обратная синхронизация: если пользователь переключил тему внутри самой читалки.
+      function syncReaderThemeBackToSite() {
+        try {
+          var raw = localStorage.getItem(SETTINGS_KEY);
+          if (!raw) return;
+          var parsed = JSON.parse(raw);
+          var cur = parsed && parsed.theme;
+          if (!cur || cur === initialReaderTheme) return;
+          initialReaderTheme = cur;
+          if (cur === 'light' || cur === 'dark') {
+            localStorage.setItem('manga_site_theme', cur);
+            localStorage.setItem('manga_site_reader_theme', 'sync');
+            document.documentElement.setAttribute('data-theme', cur);
+          } else if (cur === 'amoled') {
+            localStorage.setItem('manga_site_theme', 'dark');
+            localStorage.setItem('manga_site_reader_theme', 'amoled');
+            document.documentElement.setAttribute('data-theme', 'amoled');
+          } else if (cur === 'sepia') {
+            localStorage.setItem('manga_site_reader_theme', 'sepia');
+            document.documentElement.setAttribute('data-theme', 'sepia');
+          } else if (cur === 'auto') {
+            localStorage.setItem('manga_site_theme', 'auto');
+            localStorage.setItem('manga_site_reader_theme', 'sync');
+          }
+        } catch (e) {}
+      }
+      window.addEventListener('pagehide', syncReaderThemeBackToSite);
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'hidden') syncReaderThemeBackToSite();
+      });
 
       var revealed = false;
       var revealTimer = setTimeout(revealReader, 1500);

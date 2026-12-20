@@ -152,6 +152,24 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 .shell.sidebar-collapsed .brand-text,
 .shell.sidebar-collapsed .nav-label,
 .shell.sidebar-collapsed .sb-theme-seg { display: none; }
+.sb-theme-cycle-btn {
+  display: none;
+  width: 40px;
+  height: 36px;
+  margin: 0 auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  align-items: center;
+  justify-content: center;
+}
+.sb-theme-cycle-btn:hover { background: var(--surface-hover); color: var(--text); }
+.sb-theme-cycle-btn .ic { width: 17px; height: 17px; display: none; }
+.sb-theme-cycle-btn[data-theme-pref="auto"] .sb-tc-auto,
+.sb-theme-cycle-btn[data-theme-pref="light"] .sb-tc-light,
+.sb-theme-cycle-btn[data-theme-pref="dark"] .sb-tc-dark { display: block; }
+.shell.sidebar-collapsed .sb-theme-cycle-btn { display: inline-flex; }
 .shell.sidebar-collapsed .sb-head { flex-direction: column; gap: 10px; padding-bottom: 12px; }
 
 .sb-nav {
@@ -463,6 +481,7 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   max-width: 520px;
   max-height: 82vh;
   max-height: 82svh;
+  max-height: calc(100dvh - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--panel);
@@ -540,10 +559,10 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 8px 10px;
   border-radius: 10px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--text);
   text-align: left;
@@ -2239,6 +2258,20 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
   background: var(--panel-2);
 }
 .team-admin-danger-row { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Account appearance & reading preferences */
+.account-prefs-grid { display: flex; flex-direction: column; gap: 14px; }
+.account-pref-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.account-pref-label { font-size: 13.5px; font-weight: 500; color: var(--text); }
+.account-pref-seg { width: auto; flex: 0 0 auto; flex-wrap: wrap; }
+.account-pref-seg .seg-btn { flex: 0 0 auto; height: 30px; padding: 0 11px; font-size: 12.5px; white-space: nowrap; }
+.account-pref-seg .seg-btn.active { background: var(--accent); color: var(--accent-contrast); font-weight: 600; box-shadow: none; }
 .team-series-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

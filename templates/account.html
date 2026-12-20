@@ -114,6 +114,40 @@
         </div>
       </section>
     </div>
+
+    <section class="admin-card" style="margin-top:24px;max-width:760px">
+      <h2>Оформление и режим чтения</h2>
+      <p class="setting-desc" style="margin:0 0 14px">Настройки сохраняются в этом браузере и автоматически синхронизируются с читалкой.</p>
+      <div class="account-prefs-grid">
+        <div class="account-pref-row">
+          <span class="account-pref-label">Тема сайта и читалки</span>
+          <div class="seg account-pref-seg" role="group" aria-label="Тема сайта">
+            <button type="button" class="seg-btn" data-theme-set="auto">Авто</button>
+            <button type="button" class="seg-btn" data-theme-set="light">Светлая</button>
+            <button type="button" class="seg-btn" data-theme-set="dark">Тёмная</button>
+          </div>
+        </div>
+        <div class="account-pref-row">
+          <span class="account-pref-label">Фон в читалке</span>
+          <div class="seg account-pref-seg" role="group" aria-label="Фон читалки">
+            <button type="button" class="seg-btn" data-reader-theme-set="sync">Как сайт</button>
+            <button type="button" class="seg-btn" data-reader-theme-set="light">Светлый</button>
+            <button type="button" class="seg-btn" data-reader-theme-set="sepia">Сепия</button>
+            <button type="button" class="seg-btn" data-reader-theme-set="dark">Тёмный</button>
+            <button type="button" class="seg-btn" data-reader-theme-set="amoled">AMOLED</button>
+          </div>
+        </div>
+        <div class="account-pref-row">
+          <span class="account-pref-label">Режим чтения по умолчанию</span>
+          <div class="seg account-pref-seg" role="group" aria-label="Режим чтения по умолчанию">
+            <button type="button" class="seg-btn" data-reader-mode-set="auto">По главе</button>
+            <button type="button" class="seg-btn" data-reader-mode-set="single">Страница</button>
+            <button type="button" class="seg-btn" data-reader-mode-set="feed">Лента</button>
+            <button type="button" class="seg-btn" data-reader-mode-set="double">Разворот</button>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 </div>
 {% endblock %}
