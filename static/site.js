@@ -308,6 +308,11 @@
     var modalClose = document.getElementById("forum-modal-close");
     var modalOpenFull = document.getElementById("forum-modal-open-full");
     var sortSelect = document.querySelector(".forum-sort-select");
+    var settingsBtn = document.getElementById("forum-settings-btn");
+    var settingsPanel = document.getElementById("forum-settings-panel");
+    var settingsClose = document.getElementById("forum-settings-close");
+    var settingsBackdrop = document.getElementById("forum-settings-backdrop");
+    var settingsWrap = document.getElementById("forum-settings-wrap");
     var phoneMedia = window.matchMedia("(max-width: 768px)");
     var splitCapableMedia = window.matchMedia("(min-width: 960px)");
     var activeTopicId = "";
@@ -492,6 +497,44 @@
       markSelectedCard(id);
       if (!modalDialog.open) modalDialog.showModal();
       loadTopicPartial(id, modalBody, modalOpenFull, false);
+    }
+
+    function closeSettingsPanel() {
+      if (settingsPanel) settingsPanel.hidden = true;
+      if (settingsBackdrop) settingsBackdrop.hidden = true;
+      if (settingsBtn) settingsBtn.setAttribute("aria-expanded", "false");
+    }
+
+    function toggleSettingsPanel() {
+      if (!settingsPanel || !settingsBtn) return;
+      var willOpen = settingsPanel.hidden;
+      settingsPanel.hidden = !willOpen;
+      if (settingsBackdrop) settingsBackdrop.hidden = !willOpen;
+      settingsBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    }
+
+    if (settingsBtn && settingsPanel) {
+      settingsBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        toggleSettingsPanel();
+      });
+      if (settingsClose) {
+        settingsClose.addEventListener("click", closeSettingsPanel);
+      }
+      if (settingsBackdrop) {
+        settingsBackdrop.addEventListener("click", closeSettingsPanel);
+      }
+      document.addEventListener("click", function (ev) {
+        if (settingsPanel.hidden) return;
+        if (settingsWrap && !settingsWrap.contains(ev.target)) {
+          closeSettingsPanel();
+        }
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && !settingsPanel.hidden) {
+          closeSettingsPanel();
+        }
+      });
     }
 
     if (sortSelect && sortSelect.form) {
@@ -874,6 +917,33 @@
       linkTa.setRangeText(snippet, ls, le, "end");
       linkTa.setSelectionRange(ls + linkLabel.length + 3, ls + snippet.length - 1);
       linkTa.focus();
+      return;
+    }
+
+    var editPostBtn = ev.target.closest("[data-forum-edit-post-btn]");
+    if (editPostBtn) {
+      var editKebab = editPostBtn.closest("details.forum-kebab");
+      if (editKebab) editKebab.open = false;
+      var postCard = editPostBtn.closest(".forum-post");
+      if (!postCard) return;
+      var editForm = postCard.querySelector("[data-forum-edit-form]");
+      var bodyEl = postCard.querySelector("[data-post-body]");
+      if (editForm) {
+        editForm.hidden = false;
+        var editTa = editForm.querySelector("textarea[name='body']");
+        if (editTa) editTa.focus();
+      }
+      if (bodyEl) bodyEl.hidden = true;
+      return;
+    }
+
+    var editCancelBtn = ev.target.closest("[data-forum-edit-cancel]");
+    if (editCancelBtn) {
+      var ecForm = editCancelBtn.closest("[data-forum-edit-form]");
+      var ecPost = editCancelBtn.closest(".forum-post");
+      var ecBody = ecPost ? ecPost.querySelector("[data-post-body]") : null;
+      if (ecForm) ecForm.hidden = true;
+      if (ecBody) ecBody.hidden = false;
       return;
     }
 

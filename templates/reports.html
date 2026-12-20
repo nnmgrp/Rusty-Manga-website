@@ -3,7 +3,7 @@
 {% block content %}
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="topbar-title">Модерация · жалобы на комментарии</div>
+    <div class="topbar-title">Модерация · жалобы</div>
     <div class="topbar-actions">
       <a href="/mod/users" class="icon-btn ghost">Пользователи</a>
       <a href="/mod/log" class="icon-btn ghost">Журнал</a>
@@ -16,52 +16,95 @@
     {% if !notice_ok.is_empty() %}
       <div class="notice ok">{{ notice_ok }}</div>
     {% endif %}
-    {% if items.is_empty() %}
+
+    {% if items.is_empty() && forum_items.is_empty() %}
       <div class="empty-state">
         <div class="empty-title">Открытых жалоб нет</div>
-        <div>Новые жалобы на комментарии появятся здесь.</div>
+        <div>Новые жалобы на комментарии к главам и на форуме появятся здесь.</div>
       </div>
     {% else %}
-      <div class="report-list">
-        {% for r in items %}
-          <div class="report-card">
-            <div class="report-head">
-              <span class="report-id">Жалоба #{{ r.id }}</span>
-              <span class="report-meta">от {{ r.reporter_name }} · {{ r.created_short() }} · <a href="/read/{{ r.chapter_id }}" style="color:var(--accent-strong)">к главе</a></span>
+      {% if !items.is_empty() %}
+        <h2 style="margin:0 0 12px;font-size:15.5px">Комментарии к главам ({{ items.len() }})</h2>
+        <div class="report-list" style="margin-bottom:24px">
+          {% for r in items %}
+            <div class="report-card">
+              <div class="report-head">
+                <span class="report-id">Жалоба #{{ r.id }}</span>
+                <span class="report-meta">от {{ r.reporter_name }} · {{ r.created_short() }} · <a href="/read/{{ r.chapter_id }}" style="color:var(--accent-strong)">к главе</a></span>
+              </div>
+              {% if r.reason.is_empty() %}
+                <div class="report-reason muted">Причина не указана</div>
+              {% else %}
+                <div class="report-reason">{{ r.reason }}</div>
+              {% endif %}
+              <div class="report-comment">
+                <span class="report-comment-author">{{ r.comment_author }}</span>
+                <span class="report-meta"> · {{ r.comment_created_short() }}</span>
+                {% if r.comment_hidden %}<span class="draft-badge">Скрыт</span>{% endif %}
+                {% if r.comment_deleted %}<span class="draft-badge">Удалён</span>{% endif %}
+                <div class="report-text">{{ r.comment_text }}</div>
+              </div>
+              <div class="report-actions">
+                <form method="post" action="/mod/reports/{{ r.id }}/resolve">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="btn-secondary">Замечаний нет</button>
+                </form>
+                <form method="post" action="/mod/reports/{{ r.id }}/dismiss">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="icon-btn ghost">Отклонить</button>
+                </form>
+                <form method="post" action="/mod/reports/{{ r.id }}/hide">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn">Скрыть</button>
+                </form>
+                <form method="post" action="/mod/reports/{{ r.id }}/delete" onsubmit="return confirm('Удалить комментарий?')">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Удалить</button>
+                </form>
+              </div>
             </div>
-            {% if r.reason.is_empty() %}
-              <div class="report-reason muted">Причина не указана</div>
-            {% else %}
-              <div class="report-reason">{{ r.reason }}</div>
-            {% endif %}
-            <div class="report-comment">
-              <span class="report-comment-author">{{ r.comment_author }}</span>
-              <span class="report-meta"> · {{ r.comment_created_short() }}</span>
-              {% if r.comment_hidden %}<span class="draft-badge">Скрыт</span>{% endif %}
-              {% if r.comment_deleted %}<span class="draft-badge">Удалён</span>{% endif %}
-              <div class="report-text">{{ r.comment_text }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+
+      {% if !forum_items.is_empty() %}
+        <h2 style="margin:0 0 12px;font-size:15.5px">Комментарии на форуме ({{ forum_items.len() }})</h2>
+        <div class="report-list">
+          {% for r in forum_items %}
+            <div class="report-card">
+              <div class="report-head">
+                <span class="report-id">Форум #{{ r.id }}</span>
+                <span class="report-meta">от {{ r.reporter_name }} · {{ r.created_short() }} · <a href="/forum/t/{{ r.topic_id }}" style="color:var(--accent-strong)">{{ r.topic_title }}</a></span>
+              </div>
+              {% if r.reason.is_empty() %}
+                <div class="report-reason muted">Причина не указана</div>
+              {% else %}
+                <div class="report-reason">{{ r.reason }}</div>
+              {% endif %}
+              <div class="report-comment">
+                <span class="report-comment-author">{{ r.post_author }}</span>
+                <span class="report-meta"> · {{ r.post_created_short() }}</span>
+                {% if r.post_deleted %}<span class="draft-badge">Удалён</span>{% endif %}
+                <div class="report-text">{{ r.post_text }}</div>
+              </div>
+              <div class="report-actions">
+                <form method="post" action="/mod/forum-reports/{{ r.id }}/resolve">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="btn-secondary">Замечаний нет</button>
+                </form>
+                <form method="post" action="/mod/forum-reports/{{ r.id }}/dismiss">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="icon-btn ghost">Отклонить</button>
+                </form>
+                <form method="post" action="/mod/forum-reports/{{ r.id }}/delete" onsubmit="return confirm('Удалить комментарий на форуме?')">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Удалить</button>
+                </form>
+              </div>
             </div>
-            <div class="report-actions">
-              <form method="post" action="/mod/reports/{{ r.id }}/resolve">
-                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <button type="submit" class="btn-secondary">Замечаний нет</button>
-              </form>
-              <form method="post" action="/mod/reports/{{ r.id }}/dismiss">
-                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <button type="submit" class="icon-btn ghost">Отклонить</button>
-              </form>
-              <form method="post" action="/mod/reports/{{ r.id }}/hide">
-                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <button type="submit" class="text-btn">Скрыть</button>
-              </form>
-              <form method="post" action="/mod/reports/{{ r.id }}/delete" onsubmit="return confirm('Удалить комментарий?')">
-                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <button type="submit" class="text-btn danger">Удалить</button>
-              </form>
-            </div>
-          </div>
-        {% endfor %}
-      </div>
+          {% endfor %}
+        </div>
+      {% endif %}
     {% endif %}
   </div>
 </div>

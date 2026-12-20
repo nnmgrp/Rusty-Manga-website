@@ -22,6 +22,12 @@
             <svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
             <span>Открыть отдельно</span>
           </a>
+          {% if topic.can_edit %}
+            <a href="/forum/t/{{ topic.id }}/edit" class="forum-kebab-item">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              <span>Редактировать</span>
+            </a>
+          {% endif %}
           {% if topic.can_moderate %}
             <form method="post" action="/forum/t/{{ topic.id }}/pin" data-forum-partial-form>
               <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
@@ -181,6 +187,12 @@
                           </button>
                         </form>
                       {% endif %}
+                      {% if post.can_edit %}
+                        <button type="button" class="forum-kebab-item" data-forum-edit-post-btn data-post-id="{{ post.id }}">
+                          <svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                          <span>Редактировать</span>
+                        </button>
+                      {% endif %}
                       {% if post.can_delete %}
                         <form method="post" action="/forum/p/{{ post.id }}/delete" data-forum-partial-form onsubmit="return confirm('Удалить комментарий?')">
                           <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
@@ -208,7 +220,17 @@
                 {% endif %}
 
                 {% if !post.body_html.is_empty() %}
-                  <div class="forum-post-body forum-md">{{ post.body_html|safe }}</div>
+                  <div class="forum-post-body forum-md" data-post-body>{{ post.body_html|safe }}</div>
+                {% endif %}
+                {% if post.can_edit %}
+                  <form method="post" action="/forum/p/{{ post.id }}/edit" class="forum-post-edit-form" data-forum-partial-form data-forum-edit-form hidden>
+                    <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+                    <textarea name="body" class="forum-composer-textarea forum-edit-textarea" rows="3" maxlength="4000">{{ post.body_raw }}</textarea>
+                    <div class="forum-form-actions">
+                      <button type="button" class="btn-secondary" style="height:32px;padding:0 12px" data-forum-edit-cancel>Отмена</button>
+                      <button type="submit" class="btn-primary forum-composer-submit" style="height:32px">Сохранить</button>
+                    </div>
+                  </form>
                 {% endif %}
                 {% if post.has_image %}
                   <div class="forum-media-wrap">

@@ -93,11 +93,35 @@ fn short_iso(iso: &str) -> String {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct ForumReportView {
+    id: i64,
+    topic_id: i64,
+    topic_title: String,
+    reporter_name: String,
+    reason: String,
+    created_at: String,
+    post_author: String,
+    post_text: String,
+    post_created: String,
+    post_deleted: bool,
+}
+
+impl ForumReportView {
+    fn created_short(&self) -> String {
+        short_iso(&self.created_at)
+    }
+    fn post_created_short(&self) -> String {
+        short_iso(&self.post_created)
+    }
+}
+
 #[derive(Template)]
 #[template(path = "reports.html")]
 struct ReportsTemplate {
     nav: NavContext,
     items: Vec<ReportView>,
+    forum_items: Vec<ForumReportView>,
     notice_ok: String,
 }
 
@@ -138,6 +162,27 @@ pub async fn reports_page(
     .await
     .unwrap_or_default();
 
+    let forum_items = sqlx::query_as::<_, ForumReportView>(
+        "SELECT r.id, p.topic_id, t.title AS topic_title,
+                COALESCE(ru.username, '—') AS reporter_name,
+                r.reason, r.created_at,
+                COALESCE(pu.username, '—') AS post_author,
+                substr(p.body, 1, 300) AS post_text,
+                p.created_at AS post_created,
+                p.deleted AS post_deleted
+         FROM forum_post_reports r
+         JOIN forum_posts p ON p.id = r.post_id
+         JOIN forum_topics t ON t.id = p.topic_id
+         LEFT JOIN users ru ON ru.id = r.reporter_id
+         LEFT JOIN users pu ON pu.id = p.author_id
+         WHERE r.status = 'open'
+         ORDER BY r.created_at ASC, r.id ASC
+         LIMIT 100",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
     let nav = NavContext::new("mod", Some(&moderator)).with_state(&state);
     let notice_ok = match q.ok.as_str() {
         "resolved" => "Жалоба закрыта.",
@@ -149,6 +194,7 @@ pub async fn reports_page(
     HtmlTemplate(ReportsTemplate {
         nav,
         items,
+        forum_items,
         notice_ok: notice_ok.to_string(),
     })
     .into_response()
@@ -244,6 +290,123 @@ pub async fn dismiss_report(
     )
     .await;
     Redirect::to("/mod/reports?ok=dismissed").into_response()
+}
+
+pub async fn resolve_forum_report(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(report_id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let rows = sqlx::query(
+        "UPDATE forum_post_reports SET status = 'resolved' WHERE id = ? AND status = 'open'",
+    )
+    .bind(report_id)
+    .execute(&state.pool)
+    .await
+    .map(|r| r.rows_affected())
+    .unwrap_or(0);
+    if rows == 0 {
+        return not_found("Жалоба не найдена или уже обработана");
+    }
+    log_action(
+        &state,
+        moderator.id,
+        "forum_report_resolve",
+        "forum_report",
+        &report_id.to_string(),
+        "",
+    )
+    .await;
+    Redirect::to("/mod/reports?ok=resolved").into_response()
+}
+
+pub async fn dismiss_forum_report(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(report_id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let rows = sqlx::query(
+        "UPDATE forum_post_reports SET status = 'dismissed' WHERE id = ? AND status = 'open'",
+    )
+    .bind(report_id)
+    .execute(&state.pool)
+    .await
+    .map(|r| r.rows_affected())
+    .unwrap_or(0);
+    if rows == 0 {
+        return not_found("Жалоба не найдена или уже обработана");
+    }
+    log_action(
+        &state,
+        moderator.id,
+        "forum_report_dismiss",
+        "forum_report",
+        &report_id.to_string(),
+        "",
+    )
+    .await;
+    Redirect::to("/mod/reports?ok=dismissed").into_response()
+}
+
+pub async fn delete_reported_forum_post(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(report_id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let post_id: Option<i64> =
+        sqlx::query_scalar("SELECT post_id FROM forum_post_reports WHERE id = ?")
+            .bind(report_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some(post_id) = post_id else {
+        return not_found("Жалоба не найдена");
+    };
+    let _ = sqlx::query("UPDATE forum_posts SET deleted = 1 WHERE id = ?")
+        .bind(post_id)
+        .execute(&state.pool)
+        .await;
+    let _ = sqlx::query(
+        "UPDATE forum_post_reports SET status = 'resolved' WHERE post_id = ? AND status = 'open'",
+    )
+    .bind(post_id)
+    .execute(&state.pool)
+    .await;
+    log_action(
+        &state,
+        moderator.id,
+        "forum_post_delete",
+        "forum_post",
+        &post_id.to_string(),
+        "Удалён по жалобе",
+    )
+    .await;
+    Redirect::to("/mod/reports?ok=deleted").into_response()
 }
 
 /// Скрыть комментарий и закрыть жалобу.

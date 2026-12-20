@@ -972,6 +972,11 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 /* ---------- Forum (Nanobanana layout) ---------- */
 body.forum-resizing { cursor: col-resize !important; user-select: none; }
 
+.forum-topbar {
+  height: auto;
+  min-height: 62px;
+  padding: 8px 0;
+}
 .forum-topbar-inner {
   max-width: none !important;
   margin-left: 0 !important;
@@ -1135,6 +1140,79 @@ body.forum-resizing { cursor: col-resize !important; user-select: none; }
   .forum-toolbar-right { flex-wrap: wrap; justify-content: flex-start; flex: 1 1 100%; }
   .forum-mode-bars { flex-wrap: wrap; }
 }
+
+.forum-settings-wrap { position: relative; flex: 0 0 auto; }
+.forum-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.forum-settings-btn:hover,
+.forum-settings-btn[aria-expanded="true"] {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+.forum-settings-btn .ic { width: 17px; height: 17px; }
+.forum-settings-backdrop[hidden],
+.forum-settings-panel[hidden] { display: none !important; }
+.forum-settings-backdrop { display: none; }
+.forum-settings-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 344px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--panel-solid);
+  box-shadow: var(--shadow-md);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.forum-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.forum-settings-group { display: flex; flex-direction: column; gap: 6px; }
+.forum-settings-label { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.forum-settings-panel .forum-view-seg,
+.forum-settings-panel .forum-open-seg { width: 100%; display: flex; }
+.forum-settings-panel .forum-view-seg .seg-btn,
+.forum-settings-panel .forum-open-seg .seg-btn { flex: 1 1 0%; justify-content: center; }
+.forum-settings-select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+}
+.forum-post-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+.forum-post-edit-form[hidden] { display: none !important; }
+.forum-edit-textarea { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 8px 10px; }
 
 .forum-layout { display: block; min-width: 0; }
 .forum-pane-head {
@@ -2006,13 +2084,33 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
   .forum-toolbar-right { justify-content: flex-start; flex: 1 1 100%; }
 }
 
-/* Phones (<= 768px): full page only, hide modal/split controls */
+/* Phones (<= 768px): full page only, hide modal/split controls, bottom-sheet settings */
 @media (max-width: 768px) {
   .forum-topbar-inner { padding: 0 14px; }
   .forum-toolbar-wrap { padding: 12px 14px; }
   .forum-list-pane { padding: 14px 14px 28px; }
-  .forum-open-seg { display: none !important; }
-  .forum-search-form { flex: 1 1 100%; max-width: none; }
+  .forum-open-seg,
+  .forum-open-group { display: none !important; }
+  .forum-toolbar-right { flex-wrap: nowrap; flex: 1 1 100%; }
+  .forum-search-form { flex: 1 1 auto; max-width: none; }
+  .forum-settings-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 12, 16, 0.52);
+    z-index: 60;
+  }
+  .forum-settings-panel {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    top: auto;
+    width: auto;
+    max-width: none;
+    border-radius: 16px;
+    z-index: 61;
+  }
   .forum-mode-bars { width: 100%; }
   .forum-view-seg { width: 100%; display: flex; }
   .forum-view-seg .seg-btn { flex: 1 1 0%; justify-content: center; }

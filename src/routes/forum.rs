@@ -57,6 +57,26 @@ pub struct ForumCsrfForm {
     pub _csrf: String,
 }
 
+#[derive(Deserialize)]
+pub struct EditTopicForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub category: String,
+}
+
+#[derive(Deserialize)]
+pub struct EditPostForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub body: String,
+}
+
 #[derive(Debug, Clone, FromRow)]
 pub struct ForumCategoryItem {
     pub slug: String,
@@ -164,12 +184,14 @@ pub struct ForumPostView {
     pub author_initial: String,
     pub author_role_label: &'static str,
     pub body_html: String,
+    pub body_raw: String,
     pub image_url: String,
     pub has_image: bool,
     pub pinned: bool,
     pub deleted: bool,
     pub like_count: i64,
     pub is_liked: bool,
+    pub can_edit: bool,
     pub can_delete: bool,
     pub can_report: bool,
     pub time_label: String,
@@ -195,6 +217,7 @@ pub struct ForumTopicDetail {
     pub is_liked: bool,
     pub is_bookmarked: bool,
     pub can_moderate: bool,
+    pub can_edit: bool,
     pub can_delete: bool,
     pub can_reply: bool,
     pub threaded_replies: bool,
@@ -233,6 +256,18 @@ struct ForumTemplate {
 #[template(path = "forum_new.html")]
 struct ForumNewTemplate {
     nav: NavContext,
+    categories: Vec<ForumCategoryItem>,
+    selected_cat: String,
+    notice_err: String,
+}
+
+#[derive(Template)]
+#[template(path = "forum_edit.html")]
+struct ForumEditTemplate {
+    nav: NavContext,
+    topic_id: i64,
+    title: String,
+    body: String,
     categories: Vec<ForumCategoryItem>,
     selected_cat: String,
     notice_err: String,
@@ -701,6 +736,11 @@ async fn load_topic_detail(
             let can_delete =
                 !p.deleted && (can_moderate || (viewer_id.is_some() && viewer_id == p.author_id));
             let can_report = !p.deleted && viewer_id.is_some() && viewer_id != p.author_id;
+            let body_raw = if p.deleted {
+                String::new()
+            } else {
+                p.body.clone()
+            };
             let body_html = if p.deleted {
                 String::new()
             } else {
@@ -718,12 +758,14 @@ async fn load_topic_detail(
                 author_name,
                 author_avatar_url: p.author_avatar_url.unwrap_or_default(),
                 body_html,
+                body_raw,
                 image_url,
                 has_image,
                 pinned: p.pinned,
                 deleted: p.deleted,
                 like_count: p.like_count,
                 is_liked: p.is_liked,
+                can_edit: can_delete,
                 can_delete,
                 can_report,
                 time_label: relative_time_ru(p.age_secs, &p.created_at),
@@ -769,6 +811,7 @@ async fn load_topic_detail(
         is_liked: row.is_liked,
         is_bookmarked: row.is_bookmarked,
         can_moderate,
+        can_edit: can_delete,
         can_delete,
         can_reply,
         threaded_replies,
@@ -1239,6 +1282,7 @@ pub async fn forum_topic_page(
     }
     let notice_ok = match q.ok.as_str() {
         "created" => "Тема опубликована.".to_string(),
+        "edited" => "Изменения сохранены.".to_string(),
         "replied" => "Ответ добавлен.".to_string(),
         "pinned" => "Статус закрепления обновлён.".to_string(),
         "locked" => "Статус темы обновлён.".to_string(),
@@ -1774,6 +1818,222 @@ pub async fn toggle_bookmark_topic(
         .into_response();
     }
     Redirect::to(&format!("/forum/t/{topic_id}")).into_response()
+}
+
+/// GET /forum/t/{id}/edit
+pub async fn edit_topic_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    Query(q): Query<ForumTopicQuery>,
+    uri: axum::http::Uri,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return crate::routes::pages::not_found_fallback(OptionalUser(user), uri).await;
+    }
+    let Some(user) = user else {
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}/edit")).into_response();
+    };
+    let row: Option<(Option<i64>, String, String, String)> = sqlx::query_as(
+        "SELECT t.author_id, t.title, t.body, c.slug
+         FROM forum_topics t
+         JOIN forum_categories c ON c.id = t.category_id
+         WHERE t.id = ? AND t.deleted = 0",
+    )
+    .bind(topic_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((author_id, title, body, selected_cat)) = row else {
+        return crate::routes::pages::not_found_fallback(OptionalUser(Some(user)), uri).await;
+    };
+    if !user.can_moderate() && author_id != Some(user.id) {
+        return (StatusCode::FORBIDDEN, "Нет прав на редактирование темы").into_response();
+    }
+    let can_mod = user.can_moderate();
+    let categories: Vec<ForumCategoryItem> = load_categories(&state.pool)
+        .await
+        .into_iter()
+        .filter(|c| can_mod || !c.locked || c.slug == selected_cat)
+        .collect();
+    HtmlTemplate(ForumEditTemplate {
+        nav: NavContext::new("forum", Some(&user)).with_state(&state),
+        topic_id,
+        title,
+        body,
+        categories,
+        selected_cat,
+        notice_err: q.err,
+    })
+    .into_response()
+}
+
+/// POST /forum/t/{id}/edit
+pub async fn edit_topic_submit(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    Form(form): Form<EditTopicForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}/edit")).into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let existing: Option<(Option<i64>, i64, String)> = sqlx::query_as(
+        "SELECT author_id, category_id, image_path FROM forum_topics WHERE id = ? AND deleted = 0",
+    )
+    .bind(topic_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((author_id, current_cat_id, image_path)) = existing else {
+        return (StatusCode::NOT_FOUND, "Тема не найдена").into_response();
+    };
+    if !user.can_moderate() && author_id != Some(user.id) {
+        return (StatusCode::FORBIDDEN, "Нет прав на редактирование темы").into_response();
+    }
+    let title = form.title.trim();
+    let title_len = title.chars().count();
+    if title_len < 3 || title_len > MAX_TITLE_CHARS {
+        return Redirect::to(&format!(
+            "/forum/t/{topic_id}/edit?err={}",
+            url_encode("Заголовок темы: 3–140 символов")
+        ))
+        .into_response();
+    }
+    let body = form
+        .body
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string();
+    if body.chars().count() > MAX_TOPIC_BODY_CHARS {
+        return Redirect::to(&format!(
+            "/forum/t/{topic_id}/edit?err={}",
+            url_encode("Текст темы не должен быть длиннее 8000 символов")
+        ))
+        .into_response();
+    }
+    if body.is_empty() && image_path.is_empty() {
+        return Redirect::to(&format!(
+            "/forum/t/{topic_id}/edit?err={}",
+            url_encode("Текст темы не может быть пустым")
+        ))
+        .into_response();
+    }
+    let mut new_cat_id = current_cat_id;
+    let cat_slug = form.category.trim().to_ascii_lowercase();
+    if !cat_slug.is_empty() {
+        let cat_row: Option<(i64, bool)> =
+            sqlx::query_as("SELECT id, locked FROM forum_categories WHERE LOWER(slug) = ?")
+                .bind(&cat_slug)
+                .fetch_optional(&state.pool)
+                .await
+                .ok()
+                .flatten();
+        if let Some((cid, locked)) = cat_row {
+            if !locked || user.can_moderate() || cid == current_cat_id {
+                new_cat_id = cid;
+            }
+        }
+    }
+    let _ = sqlx::query(
+        "UPDATE forum_topics
+         SET category_id = ?, title = ?, body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?",
+    )
+    .bind(new_cat_id)
+    .bind(title)
+    .bind(&body)
+    .bind(topic_id)
+    .execute(&state.pool)
+    .await;
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=edited")).into_response()
+}
+
+/// POST /forum/p/{id}/edit
+pub async fn edit_post_submit(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(post_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<EditPostForm>,
+) -> Response {
+    let as_partial = wants_partial(&headers);
+    let Some(user) = user else {
+        if as_partial {
+            return (StatusCode::UNAUTHORIZED, "Войдите в аккаунт").into_response();
+        }
+        return Redirect::to("/login?next=/forum").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let row: Option<(i64, Option<i64>, String)> = sqlx::query_as(
+        "SELECT topic_id, author_id, image_path FROM forum_posts WHERE id = ? AND deleted = 0",
+    )
+    .bind(post_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((topic_id, author_id, image_path)) = row else {
+        return (StatusCode::NOT_FOUND, "Комментарий не найден").into_response();
+    };
+    if !user.can_moderate() && author_id != Some(user.id) {
+        return (StatusCode::FORBIDDEN, "Нет прав на редактирование").into_response();
+    }
+    let body = form
+        .body
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim()
+        .to_string();
+    if body.chars().count() > MAX_REPLY_BODY_CHARS || (body.is_empty() && image_path.is_empty()) {
+        let msg = "Комментарий должен содержать от 1 до 4000 символов";
+        if as_partial {
+            if let Some(detail) = load_topic_detail(
+                &state,
+                Some(&user),
+                topic_id,
+                false,
+                String::new(),
+                msg.to_string(),
+            )
+            .await
+            {
+                return partial_response(detail, StatusCode::BAD_REQUEST);
+            }
+        }
+        return Redirect::to(&format!("/forum/t/{topic_id}?err={}", url_encode(msg)))
+            .into_response();
+    }
+    let _ = sqlx::query(
+        "UPDATE forum_posts SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+    )
+    .bind(&body)
+    .bind(post_id)
+    .execute(&state.pool)
+    .await;
+    if as_partial {
+        if let Some(detail) = load_topic_detail(
+            &state,
+            Some(&user),
+            topic_id,
+            false,
+            "Комментарий обновлён.".to_string(),
+            String::new(),
+        )
+        .await
+        {
+            return partial_response(detail, StatusCode::OK);
+        }
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=edited")).into_response()
 }
 
 /// POST /forum/t/{id}/delete

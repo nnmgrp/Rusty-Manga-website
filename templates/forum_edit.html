@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Редактировать тему — Форум — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/forum/t/{{ topic_id }}" class="text-btn forum-back-link">← К теме</a>
+    <div class="topbar-title">Редактирование темы</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    <section class="admin-card" style="max-width:820px">
+      <h2>Редактировать тему</h2>
+      <form method="post" action="/forum/t/{{ topic_id }}/edit" class="admin-form">
+        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+        <div class="field-row">
+          <label class="field" style="flex:0 1 240px">
+            <span>Категория</span>
+            <select name="category">
+              {% for cat in categories %}
+                <option value="{{ cat.slug }}" {% if cat.slug == selected_cat %}selected{% endif %}>{{ cat.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field" style="flex:1 1 300px">
+            <span>Заголовок * (3–140 символов)</span>
+            <input type="text" name="title" required minlength="3" maxlength="140" value="{{ title }}">
+          </label>
+        </div>
+
+        <div class="forum-composer">
+          <div class="forum-composer-toolbar">
+            <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
+              <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
+              <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
+              <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
+              <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
+              <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              </button>
+              <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+              </button>
+              <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              </button>
+              <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
+            </div>
+            <span class="forum-md-hint">
+              <span class="forum-md-badge">M↓</span>
+              <span>Поддерживается Markdown</span>
+            </span>
+          </div>
+          <textarea name="body" class="forum-composer-textarea" rows="8" maxlength="8000">{{ body }}</textarea>
+          <div class="forum-composer-foot" style="justify-content:flex-end">
+            <div class="forum-form-actions">
+              <a href="/forum/t/{{ topic_id }}" class="btn-secondary" style="height:34px">Отмена</a>
+              <button type="submit" class="btn-primary forum-composer-submit">Сохранить</button>
+            </div>
+          </div>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

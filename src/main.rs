@@ -192,6 +192,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/forum/t/{id}/partial",
             get(routes::forum::forum_topic_partial),
         )
+        .route(
+            "/forum/t/{id}/edit",
+            get(routes::forum::edit_topic_page).post(routes::forum::edit_topic_submit),
+        )
         .route("/forum/t/{id}/pin", post(routes::forum::toggle_pin_topic))
         .route("/forum/t/{id}/lock", post(routes::forum::toggle_lock_topic))
         .route("/forum/t/{id}/like", post(routes::forum::toggle_like_topic))
@@ -202,6 +206,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/forum/t/{id}/delete", post(routes::forum::delete_topic))
         .route("/forum/p/{id}/like", post(routes::forum::toggle_like_post))
         .route("/forum/p/{id}/pin", post(routes::forum::toggle_pin_post))
+        .route("/forum/p/{id}/edit", post(routes::forum::edit_post_submit))
         .route("/forum/p/{id}/report", post(routes::forum::report_post))
         .route("/forum/p/{id}/delete", post(routes::forum::delete_post))
         .route(
@@ -380,6 +385,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/mod/reports/{id}/delete",
             post(routes::moderation::delete_reported_comment),
+        )
+        .route(
+            "/mod/forum-reports/{id}/resolve",
+            post(routes::moderation::resolve_forum_report),
+        )
+        .route(
+            "/mod/forum-reports/{id}/dismiss",
+            post(routes::moderation::dismiss_forum_report),
+        )
+        .route(
+            "/mod/forum-reports/{id}/delete",
+            post(routes::moderation::delete_reported_forum_post),
         )
         .route("/mod/users", get(routes::moderation::users_page))
         .route("/mod/users/{id}/mute", post(routes::moderation::mute_user))
