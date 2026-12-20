@@ -155,6 +155,7 @@ struct DetailTemplate {
     nav: NavContext,
     series: SeriesRow,
     cover_url: String,
+    cover_full_url: String,
     og_description: String,
     og_image: String,
     twitter_card: &'static str,
@@ -252,7 +253,8 @@ pub async fn series_detail(
         None => (String::new(), 0),
     };
 
-    let cover_url = thumbs::cover_original_url(&state.media_dir, &series.cover_path);
+    let cover_url = thumbs::cover_display_url(&state.media_dir, &series.cover_path);
+    let cover_full_url = thumbs::cover_original_url(&state.media_dir, &series.cover_path);
     let status_label = series.status_label();
     let format_label = series.format_label();
     let og_description = clean_og_description(
@@ -272,6 +274,7 @@ pub async fn series_detail(
         nav,
         series,
         cover_url,
+        cover_full_url,
         og_description,
         og_image,
         twitter_card,
@@ -381,7 +384,7 @@ pub async fn read_chapter(
                 &series_description,
                 &format!("Читать «{series_title}» — {chapter_label}"),
             );
-            let cover_rel_url = thumbs::cover_original_url(&state.media_dir, &series_cover_path);
+            let cover_rel_url = thumbs::cover_display_url(&state.media_dir, &series_cover_path);
             let og_image = public_url(&state.public_base_url, &cover_rel_url);
             let twitter_card = if og_image.is_empty() {
                 "summary"

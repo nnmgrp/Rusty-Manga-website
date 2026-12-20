@@ -509,3 +509,51 @@ a { color: inherit; text-decoration: none; }
 @media (max-width: 768px) {
   .log-row { grid-template-columns: 1fr; gap: 2px; }
 }
+
+/* Detail cover zoom & lightbox */
+.cover-zoom-trigger { display: block; width: 100%; height: 100%; cursor: zoom-in; }
+.cover-lightbox {
+  padding: 0; border: 0; background: transparent;
+  width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh;
+  overflow: hidden;
+}
+.cover-lightbox::backdrop {
+  background: rgba(8, 10, 16, 0.86);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.cover-lightbox[open] { display: flex; align-items: center; justify-content: center; }
+.cover-lightbox-inner {
+  position: relative; width: 100%; height: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 52px 16px 24px;
+}
+.cover-lightbox-img {
+  max-width: 94vw; max-height: calc(90dvh - 44px); object-fit: contain;
+  border-radius: 10px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+  opacity: 0; transition: opacity 0.18s ease-out;
+}
+.cover-lightbox-img.is-loaded { opacity: 1; }
+.cover-lightbox-close {
+  position: fixed; top: 14px; right: 16px; width: 40px; height: 40px;
+  border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #fff;
+  font-size: 26px; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); z-index: 2;
+}
+.cover-lightbox-close:hover { background: rgba(255, 255, 255, 0.26); }
+.cover-lightbox-orig {
+  font-size: 13px; color: rgba(255, 255, 255, 0.9);
+  padding: 6px 14px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.cover-lightbox-orig:hover { background: rgba(255, 255, 255, 0.26); color: #fff; }
+.cover-lightbox-spinner {
+  width: 32px; height: 32px;
+  border: 3px solid rgba(255, 255, 255, 0.25); border-top-color: #fff;
+  border-radius: 50%; animation: mrv-spin 0.75s linear infinite;
+}
+@keyframes mrv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .cover-lightbox-img { transition: none; }
+  .cover-lightbox-spinner { animation: none; border-color: rgba(255, 255, 255, 0.65); }
+}

@@ -54,4 +54,63 @@
       });
     }
   }
+
+  var zoomTrigger = document.querySelector(".cover-zoom-trigger");
+  var lightbox = document.getElementById("cover-lightbox");
+  if (zoomTrigger && lightbox && typeof lightbox.showModal === "function") {
+    var lbInner = document.getElementById("cover-lightbox-inner");
+    var lbImg = document.getElementById("cover-lightbox-img");
+    var lbSpinner = document.getElementById("cover-lightbox-spinner");
+    var lbClose = document.getElementById("cover-lightbox-close");
+    var lbOrig = document.getElementById("cover-lightbox-orig");
+    var loadToken = 0;
+
+    function showLoaded(token) {
+      if (token !== loadToken) return;
+      lbSpinner.hidden = true;
+      lbImg.hidden = false;
+      requestAnimationFrame(function () {
+        if (token === loadToken) lbImg.classList.add("is-loaded");
+      });
+    }
+
+    zoomTrigger.addEventListener("click", function (ev) {
+      var fullUrl = zoomTrigger.getAttribute("data-cover-full") || zoomTrigger.getAttribute("href");
+      if (!fullUrl) return;
+      ev.preventDefault();
+      loadToken += 1;
+      var myToken = loadToken;
+      lbOrig.setAttribute("href", fullUrl);
+      lbImg.classList.remove("is-loaded");
+      lbImg.hidden = true;
+      lbSpinner.hidden = false;
+      lightbox.showModal();
+
+      lbImg.onload = function () { showLoaded(myToken); };
+      lbImg.onerror = function () {
+        if (myToken !== loadToken) return;
+        lbSpinner.hidden = true;
+      };
+      if (lbImg.getAttribute("src") === fullUrl && lbImg.complete && lbImg.naturalWidth > 0) {
+        showLoaded(myToken);
+      } else {
+        lbImg.setAttribute("src", fullUrl);
+        if (lbImg.complete && lbImg.naturalWidth > 0) {
+          showLoaded(myToken);
+        }
+      }
+    });
+
+    lbClose.addEventListener("click", function () { lightbox.close(); });
+    lightbox.addEventListener("click", function (ev) {
+      if (ev.target === lightbox || ev.target === lbInner) {
+        lightbox.close();
+      }
+    });
+    lightbox.addEventListener("close", function () {
+      loadToken += 1;
+      lbImg.classList.remove("is-loaded");
+      lbSpinner.hidden = true;
+    });
+  }
 })();

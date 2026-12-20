@@ -7,11 +7,11 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ExtendedColorType, ImageReader, Limits, Rgb, RgbImage};
 
-pub const THUMB_MAX_WIDTH: u32 = 480;
-pub const THUMB_MAX_HEIGHT: u32 = 960;
+pub const THUMB_MAX_WIDTH: u32 = 640;
+pub const THUMB_MAX_HEIGHT: u32 = 1280;
 pub const THUMB_JPEG_QUALITY: u8 = 82;
 pub const MAX_DECODE_DIM: u32 = 16_384;
-pub const MAX_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_SOURCE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn generates_jpeg_thumb_from_alpha_png_and_composites_onto_white() {
-        let mut rgba = RgbaImage::new(960, 1440);
+        let mut rgba = RgbaImage::new(1280, 1920);
         for (x, y, px) in rgba.enumerate_pixels_mut() {
             if x < 80 && y < 80 {
                 // Полностью прозрачный угол должен стать белым (#ffffff).
@@ -383,13 +383,19 @@ mod tests {
         let decoded = image::load_from_memory(&jpeg_bytes)
             .expect("decode jpeg")
             .to_rgb8();
-        assert_eq!(decoded.width(), 480);
-        assert_eq!(decoded.height(), 720);
+        assert_eq!(decoded.width(), 640);
+        assert_eq!(decoded.height(), 960);
         let corner = decoded.get_pixel(0, 0).0;
         assert!(
             corner[0] > 240 && corner[1] > 240 && corner[2] > 240,
             "expected white background in transparent corner, got {corner:?}"
         );
+
+        let tall = RgbaImage::from_pixel(800, 2000, Rgba([20, 60, 120, 255]));
+        let tall_jpeg = encode_cover_thumb_jpeg(&encode_png_rgba(&tall)).expect("encode tall");
+        let tall_dec = image::load_from_memory(&tall_jpeg).expect("decode tall");
+        assert_eq!(tall_dec.width(), 512);
+        assert_eq!(tall_dec.height(), 1280);
     }
 
     #[test]

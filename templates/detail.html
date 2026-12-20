@@ -31,7 +31,9 @@
       <div class="detail-identity">
         <div class="detail-cover">
           {% if !cover_url.is_empty() %}
-            <img src="{{ cover_url }}" alt="{{ series.title }}" decoding="async">
+            <a href="{{ cover_full_url }}" class="cover-zoom-trigger" data-cover-full="{{ cover_full_url }}" title="Открыть обложку в полном размере" aria-label="Открыть обложку в полном размере">
+              <img src="{{ cover_url }}" alt="{{ series.title }}" decoding="async">
+            </a>
           {% else %}
             <div class="poster-fallback">?</div>
           {% endif %}
@@ -146,4 +148,14 @@
     </section>
   </div>
 </div>
+{% if !cover_full_url.is_empty() %}
+<dialog class="cover-lightbox" id="cover-lightbox" aria-label="Обложка в полном размере">
+  <div class="cover-lightbox-inner" id="cover-lightbox-inner">
+    <button type="button" class="cover-lightbox-close" id="cover-lightbox-close" aria-label="Закрыть">&times;</button>
+    <div class="cover-lightbox-spinner" id="cover-lightbox-spinner" role="status" aria-label="Загрузка"></div>
+    <img class="cover-lightbox-img" id="cover-lightbox-img" alt="{{ series.title }}" hidden>
+    <a class="cover-lightbox-orig" id="cover-lightbox-orig" href="{{ cover_full_url }}" target="_blank" rel="noopener">Открыть оригинал ↗</a>
+  </div>
+</dialog>
+{% endif %}
 {% endblock %}
