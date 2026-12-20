@@ -28,6 +28,8 @@ pub const REGISTER_IP_LIMIT: usize = 5;
 pub const REGISTER_WINDOW: Duration = Duration::from_secs(15 * 60);
 pub const PASSWORD_CHANGE_LIMIT: usize = 5;
 pub const PASSWORD_CHANGE_WINDOW: Duration = Duration::from_secs(15 * 60);
+pub const FORUM_POST_LIMIT: usize = 15;
+pub const FORUM_POST_WINDOW: Duration = Duration::from_secs(5 * 60);
 const RATE_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +127,20 @@ impl AuthRateLimiter {
             return false;
         }
         state.record(key, PASSWORD_CHANGE_WINDOW, now);
+        true
+    }
+
+    pub fn allow_forum_post(&self, user_id: i64) -> bool {
+        let now = Instant::now();
+        let key = format!("forum:user:{user_id}");
+
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.maybe_prune(now);
+
+        if state.count_active(&key, FORUM_POST_WINDOW, now) >= FORUM_POST_LIMIT {
+            return false;
+        }
+        state.record(key, FORUM_POST_WINDOW, now);
         true
     }
 }

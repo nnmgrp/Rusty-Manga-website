@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Форум — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Форум</div>
+    <div class="topbar-actions">
+      {% if can_create_topic %}
+        <a href="/forum/new{% if !active_cat.is_empty() %}?cat={{ active_cat }}{% endif %}" class="btn-primary forum-new-btn">Новая тема</a>
+      {% endif %}
+    </div>
+  </div>
+</header>
+
+<div class="forum-shell" id="forum-shell" data-initial-topic="{{ initial_topic_id }}">
+  <div class="forum-layout {% if initial_topic.is_some() %}has-initial-topic{% endif %}" id="forum-layout">
+    <div class="forum-list-pane" id="forum-list-pane">
+      <div class="forum-list-inner">
+        {% if forum_disabled_banner %}
+          <div class="notice err">Форум сейчас выключен для пользователей — его видят только администраторы.</div>
+        {% endif %}
+        {% if !notice_ok.is_empty() %}
+          <div class="notice ok">{{ notice_ok }}</div>
+        {% endif %}
+        {% if !notice_err.is_empty() %}
+          <div class="notice err">{{ notice_err }}</div>
+        {% endif %}
+
+        <nav class="tabs-bar forum-cats" aria-label="Категории форума">
+          <a href="/forum{% if !search_q.is_empty() %}?q={{ search_q }}{% endif %}" class="tab-btn {% if active_cat.is_empty() %}active{% endif %}">Все темы</a>
+          {% for cat in categories %}
+            <a href="/forum?cat={{ cat.slug }}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="tab-btn {% if active_cat == cat.slug %}active{% endif %}" title="{{ cat.description }}">
+              {{ cat.name }} <span class="forum-cat-count">{{ cat.topic_count }}</span>
+            </a>
+          {% endfor %}
+        </nav>
+
+        <div class="forum-controls">
+          <form method="get" action="/forum" class="forum-search-form">
+            {% if !active_cat.is_empty() %}
+              <input type="hidden" name="cat" value="{{ active_cat }}">
+            {% endif %}
+            <input type="search" name="q" value="{{ search_q }}" placeholder="Поиск по темам" class="forum-search-input">
+            <button type="submit" class="btn-secondary forum-search-btn">Найти</button>
+          </form>
+
+          <div class="forum-mode-bars">
+            <div class="seg forum-view-seg" role="group" aria-label="Вид списка тем">
+              <button type="button" class="seg-btn" data-forum-view-set="list" title="Строчный список">Строки</button>
+              <button type="button" class="seg-btn" data-forum-view-set="cards" title="Превью с картинками">Карточки</button>
+              <button type="button" class="seg-btn" data-forum-view-set="feed" title="Лента">Лента</button>
+            </div>
+
+            <div class="seg forum-open-seg" role="group" aria-label="Как открывать темы">
+              <button type="button" class="seg-btn" data-forum-open-set="page" title="Открывать как отдельную страницу">Страница</button>
+              <button type="button" class="seg-btn" data-forum-open-set="modal" title="Открывать во всплывающем окне">Окно</button>
+              <button type="button" class="seg-btn forum-open-split-btn" data-forum-open-set="split" title="Два окна рядом">Два окна</button>
+            </div>
+          </div>
+        </div>
+
+        {% if topics.is_empty() %}
+          <div class="empty-state">
+            <div class="empty-title">Тем пока нет</div>
+            <div>
+              {% if can_create_topic %}
+                Создайте первую тему, чтобы начать обсуждение.
+              {% else %}
+                Войдите в аккаунт, чтобы создавать темы и отвечать.
+              {% endif %}
+            </div>
+          </div>
+        {% else %}
+          <div class="forum-topics" id="forum-topics" data-forum-view="feed">
+            {% for t in topics %}
+              <a href="/forum/t/{{ t.id }}" class="forum-item {% if t.pinned %}is-pinned{% endif %}" data-forum-topic-link data-topic-id="{{ t.id }}">
+                {% if t.has_image %}
+                  <div class="forum-item-media">
+                    <img src="{{ t.image_url }}" alt="" loading="lazy">
+                  </div>
+                {% else %}
+                  <div class="forum-item-media is-placeholder" aria-hidden="true">
+                    <span>{{ t.category_name }}</span>
+                  </div>
+                {% endif %}
+
+                <div class="forum-item-content">
+                  <div class="forum-item-head">
+                    <span class="forum-avatar forum-avatar-sm" aria-hidden="true">
+                      {% if !t.author_avatar_url.is_empty() %}
+                        <img src="{{ t.author_avatar_url }}" alt="" class="avatar-img">
+                      {% else %}
+                        {{ t.author_initial }}
+                      {% endif %}
+                    </span>
+                    <span class="forum-author-name">{{ t.author_name }}</span>
+                    <span class="draft-badge forum-cat-badge">{{ t.category_name }}</span>
+                    {% if t.pinned %}<span class="draft-badge forum-badge-accent">Закреп</span>{% endif %}
+                    {% if t.locked %}<span class="draft-badge">Закрыта</span>{% endif %}
+                    <span class="chapter-meta forum-item-date">{{ t.updated_short }}</span>
+                  </div>
+
+                  <div class="forum-item-title">{{ t.title }}</div>
+                  {% if !t.snippet.is_empty() %}
+                    <div class="forum-item-snippet">{{ t.snippet }}</div>
+                  {% endif %}
+
+                  <div class="forum-item-foot">
+                    <span class="chapter-meta">Ответов: {{ t.reply_count }}</span>
+                    {% if t.has_image %}
+                      <span class="forum-img-chip" title="Есть изображение">Фото</span>
+                    {% endif %}
+                  </div>
+                </div>
+              </a>
+            {% endfor %}
+          </div>
+
+          {% if total_pages > 1 %}
+            <div class="pagination-row">
+              {% if page > 1 %}
+                <a href="/forum?page={{ page - 1 }}{% if !active_cat.is_empty() %}&cat={{ active_cat }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="btn-secondary">Назад</a>
+              {% endif %}
+              <span class="chapter-meta">{{ page }} / {{ total_pages }}</span>
+              {% if page < total_pages %}
+                <a href="/forum?page={{ page + 1 }}{% if !active_cat.is_empty() %}&cat={{ active_cat }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="btn-secondary">Далее</a>
+              {% endif %}
+            </div>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+
+    <aside class="forum-split-pane" id="forum-split-pane" aria-label="Выбранная тема" hidden>
+      <div class="forum-split-bar">
+        <span class="chapter-meta">Просмотр темы</span>
+        <div class="forum-split-bar-actions">
+          <a href="#" class="text-btn" id="forum-split-open-full" hidden>Страница</a>
+          <button type="button" class="text-btn" id="forum-split-close">Закрыть</button>
+        </div>
+      </div>
+      <div class="forum-split-body" id="forum-split-body">
+        {% if let Some(topic) = initial_topic %}
+          {% include "forum_topic_partial.html" %}
+        {% else %}
+          <p class="setting-desc">Выберите тему слева, чтобы прочитать её здесь.</p>
+        {% endif %}
+      </div>
+    </aside>
+  </div>
+</div>
+
+<dialog class="forum-modal" id="forum-topic-dialog" aria-label="Тема форума">
+  <div class="forum-modal-bar">
+    <a href="#" class="text-btn" id="forum-modal-open-full">Открыть страницу</a>
+    <button type="button" class="mobile-menu-close" id="forum-modal-close" aria-label="Закрыть">&times;</button>
+  </div>
+  <div class="forum-modal-body" id="forum-modal-body"></div>
+</dialog>
+{% endblock %}

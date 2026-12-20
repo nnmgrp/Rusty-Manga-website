@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod auth_routes;
 pub mod comments;
+pub mod forum;
 pub mod moderation;
 pub mod news;
 pub mod pages;

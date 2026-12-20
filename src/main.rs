@@ -133,6 +133,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .layer(DefaultBodyLimit::max(28 * 1024 * 1024));
 
+    let forum_upload_routes = Router::new()
+        .route("/forum/topics", post(routes::forum::create_topic))
+        .route("/forum/t/{id}/reply", post(routes::forum::reply_topic))
+        .layer(DefaultBodyLimit::max(28 * 1024 * 1024));
+
     let comments_routes = Router::new()
         .route(
             "/api/comments",
@@ -170,6 +175,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/library", get(routes::pages::library))
         .route("/updates", get(routes::pages::updates))
         .route("/news", get(routes::news::news_page))
+        .route("/forum", get(routes::forum::forum_index))
+        .route("/forum/new", get(routes::forum::forum_new_page))
+        .route("/forum/t/{id}", get(routes::forum::forum_topic_page))
+        .route(
+            "/forum/t/{id}/partial",
+            get(routes::forum::forum_topic_partial),
+        )
+        .route("/forum/t/{id}/pin", post(routes::forum::toggle_pin_topic))
+        .route("/forum/t/{id}/lock", post(routes::forum::toggle_lock_topic))
+        .route("/forum/t/{id}/delete", post(routes::forum::delete_topic))
+        .route("/forum/p/{id}/delete", post(routes::forum::delete_post))
         .route("/history", get(routes::pages::history))
         .route("/history/clear", post(routes::user_api::clear_history))
         .route(
@@ -321,6 +337,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/mod/log", get(routes::moderation::log_page))
         .merge(upload_routes)
         .merge(avatar_upload_routes)
+        .merge(forum_upload_routes)
         .merge(comments_routes)
         .nest_service("/static/mrv", ServeDir::new(&cfg.mrv_dist_dir))
         .nest_service("/static", ServeDir::new("static"))

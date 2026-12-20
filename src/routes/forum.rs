@@ -1,0 +1,1593 @@
+use askama::Template;
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Form;
+use serde::Deserialize;
+use sqlx::FromRow;
+
+use crate::auth::{verify_csrf_token, AuthUser, NavContext, OptionalUser};
+use crate::media;
+use crate::routes::admin::url_encode;
+use crate::routes::{AppState, HtmlTemplate};
+
+const TOPICS_PER_PAGE: i64 = 24;
+const MAX_TITLE_CHARS: usize = 140;
+const MAX_TOPIC_BODY_CHARS: usize = 8000;
+const MAX_REPLY_BODY_CHARS: usize = 4000;
+const SNIPPET_CHARS: usize = 180;
+
+#[derive(Deserialize, Default)]
+pub struct ForumQuery {
+    #[serde(default)]
+    pub cat: String,
+    #[serde(default)]
+    pub q: String,
+    #[serde(default)]
+    pub page: i64,
+    #[serde(default)]
+    pub topic: i64,
+    #[serde(default)]
+    pub ok: String,
+    #[serde(default)]
+    pub err: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ForumNewQuery {
+    #[serde(default)]
+    pub cat: String,
+    #[serde(default)]
+    pub err: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ForumTopicQuery {
+    #[serde(default)]
+    pub ok: String,
+    #[serde(default)]
+    pub err: String,
+}
+
+#[derive(Deserialize)]
+pub struct ForumCsrfForm {
+    #[serde(default)]
+    pub _csrf: String,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct ForumCategoryItem {
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub locked: bool,
+    pub topic_count: i64,
+}
+
+#[derive(Debug, FromRow)]
+struct TopicListDbRow {
+    id: i64,
+    category_name: String,
+    author_username: Option<String>,
+    author_display_name: Option<String>,
+    author_avatar_url: Option<String>,
+    title: String,
+    body: String,
+    image_path: String,
+    pinned: bool,
+    locked: bool,
+    reply_count: i64,
+    updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ForumTopicCard {
+    pub id: i64,
+    pub category_name: String,
+    pub author_name: String,
+    pub author_avatar_url: String,
+    pub author_initial: String,
+    pub title: String,
+    pub snippet: String,
+    pub image_url: String,
+    pub has_image: bool,
+    pub pinned: bool,
+    pub locked: bool,
+    pub reply_count: i64,
+    pub updated_short: String,
+}
+
+#[derive(Debug, FromRow)]
+struct TopicDetailDbRow {
+    id: i64,
+    category_id: i64,
+    category_slug: String,
+    category_name: String,
+    author_id: Option<i64>,
+    author_username: Option<String>,
+    author_display_name: Option<String>,
+    author_avatar_url: Option<String>,
+    title: String,
+    body: String,
+    image_path: String,
+    pinned: bool,
+    locked: bool,
+    created_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct ForumPostDbRow {
+    id: i64,
+    parent_id: Option<i64>,
+    author_id: Option<i64>,
+    author_username: Option<String>,
+    author_display_name: Option<String>,
+    author_avatar_url: Option<String>,
+    body: String,
+    image_path: String,
+    deleted: bool,
+    created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ForumPostView {
+    pub id: i64,
+    pub parent_id: i64,
+    pub has_parent: bool,
+    pub parent_author: String,
+    pub parent_preview: String,
+    pub author_username: String,
+    pub author_name: String,
+    pub author_avatar_url: String,
+    pub author_initial: String,
+    pub body: String,
+    pub image_url: String,
+    pub has_image: bool,
+    pub deleted: bool,
+    pub can_delete: bool,
+    pub created_short: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ForumTopicDetail {
+    pub id: i64,
+    pub category_slug: String,
+    pub category_name: String,
+    pub author_username: String,
+    pub author_name: String,
+    pub author_avatar_url: String,
+    pub author_initial: String,
+    pub title: String,
+    pub body: String,
+    pub image_url: String,
+    pub has_image: bool,
+    pub pinned: bool,
+    pub locked: bool,
+    pub can_moderate: bool,
+    pub can_delete: bool,
+    pub can_reply: bool,
+    pub reply_blocked_reason: String,
+    pub created_short: String,
+    pub posts: Vec<ForumPostView>,
+    pub reply_count: usize,
+    pub notice_ok: String,
+    pub notice_err: String,
+    pub csrf_token: String,
+    pub is_logged_in: bool,
+}
+
+#[derive(Template)]
+#[template(path = "forum.html")]
+struct ForumTemplate {
+    nav: NavContext,
+    forum_disabled_banner: bool,
+    categories: Vec<ForumCategoryItem>,
+    active_cat: String,
+    search_q: String,
+    topics: Vec<ForumTopicCard>,
+    page: i64,
+    total_pages: i64,
+    can_create_topic: bool,
+    initial_topic_id: i64,
+    initial_topic: Option<ForumTopicDetail>,
+    is_partial: bool,
+    notice_ok: String,
+    notice_err: String,
+}
+
+#[derive(Template)]
+#[template(path = "forum_new.html")]
+struct ForumNewTemplate {
+    nav: NavContext,
+    categories: Vec<ForumCategoryItem>,
+    selected_cat: String,
+    notice_err: String,
+}
+
+#[derive(Template)]
+#[template(path = "forum_topic.html")]
+struct ForumTopicTemplate {
+    nav: NavContext,
+    topic: ForumTopicDetail,
+    is_partial: bool,
+}
+
+#[derive(Template)]
+#[template(path = "forum_topic_partial.html")]
+struct ForumTopicPartialTemplate {
+    topic: ForumTopicDetail,
+    is_partial: bool,
+}
+
+fn short_datetime(ts: &str) -> String {
+    if ts.len() >= 16 {
+        format!("{} {}", &ts[0..10], &ts[11..16])
+    } else {
+        ts.to_string()
+    }
+}
+
+fn author_display(username: &Option<String>, display_name: &Option<String>) -> (String, String) {
+    let uname = username.clone().unwrap_or_default();
+    let name = match display_name {
+        Some(dn) if !dn.trim().is_empty() => dn.trim().to_string(),
+        _ if !uname.is_empty() => uname.clone(),
+        _ => "Удалённый пользователь".to_string(),
+    };
+    (uname, name)
+}
+
+fn initial_char(name: &str) -> String {
+    name.chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".to_string())
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut iter = compact.chars();
+    let head: String = iter.by_ref().take(max_chars).collect();
+    if iter.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn media_url_for(rel: &str) -> String {
+    let clean = rel.trim().trim_start_matches('/');
+    if clean.is_empty() {
+        String::new()
+    } else {
+        format!("/media/{clean}")
+    }
+}
+
+async fn current_utc(pool: &sqlx::SqlitePool) -> String {
+    sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_default()
+}
+
+fn is_forum_accessible(state: &AppState, user: Option<&AuthUser>) -> bool {
+    state.is_forum_enabled() || user.is_some_and(AuthUser::is_admin)
+}
+
+async fn user_posting_block(pool: &sqlx::SqlitePool, user: &AuthUser) -> Option<String> {
+    if user.banned_at.is_some() {
+        return Some("Ваш аккаунт заблокирован".to_string());
+    }
+    if user.approved_at.is_none() && !user.can_moderate() {
+        return Some("Аккаунт ожидает подтверждения модератором".to_string());
+    }
+    if let Some(ref until) = user.muted_until {
+        let now = current_utc(pool).await;
+        if until.as_str() > now.as_str() {
+            return Some(format!(
+                "Вы не можете публиковать сообщения до {}",
+                short_datetime(until)
+            ));
+        }
+    }
+    None
+}
+
+async fn load_categories(pool: &sqlx::SqlitePool) -> Vec<ForumCategoryItem> {
+    sqlx::query_as::<_, ForumCategoryItem>(
+        "SELECT c.slug, c.name, c.description, c.locked,
+                (SELECT COUNT(*) FROM forum_topics t WHERE t.category_id = c.id AND t.deleted = 0) AS topic_count
+         FROM forum_categories c
+         ORDER BY c.sort_order ASC, c.id ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+async fn load_topic_detail(
+    state: &AppState,
+    viewer: Option<&AuthUser>,
+    topic_id: i64,
+    notice_ok: String,
+    notice_err: String,
+) -> Option<ForumTopicDetail> {
+    let row = sqlx::query_as::<_, TopicDetailDbRow>(
+        "SELECT t.id, t.category_id, c.slug AS category_slug, c.name AS category_name,
+                t.author_id, u.username AS author_username, u.display_name AS author_display_name,
+                u.avatar_url AS author_avatar_url,
+                t.title, t.body, t.image_path, t.pinned, t.locked, t.created_at
+         FROM forum_topics t
+         JOIN forum_categories c ON c.id = t.category_id
+         LEFT JOIN users u ON u.id = t.author_id
+         WHERE t.id = ? AND t.deleted = 0",
+    )
+    .bind(topic_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()?;
+
+    let _ = row.category_id;
+    let raw_posts = sqlx::query_as::<_, ForumPostDbRow>(
+        "SELECT p.id, p.parent_id, p.author_id, u.username AS author_username,
+                u.display_name AS author_display_name, u.avatar_url AS author_avatar_url,
+                p.body, p.image_path, p.deleted, p.created_at
+         FROM forum_posts p
+         LEFT JOIN users u ON u.id = p.author_id
+         WHERE p.topic_id = ?
+         ORDER BY p.created_at ASC, p.id ASC",
+    )
+    .bind(topic_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let mut parent_meta: std::collections::HashMap<i64, (String, String)> =
+        std::collections::HashMap::with_capacity(raw_posts.len());
+    for p in &raw_posts {
+        let (_, name) = author_display(&p.author_username, &p.author_display_name);
+        let preview = if p.deleted {
+            "[Сообщение удалено]".to_string()
+        } else if !p.body.trim().is_empty() {
+            truncate_chars(&p.body, 90)
+        } else {
+            "[Изображение]".to_string()
+        };
+        parent_meta.insert(p.id, (name, preview));
+    }
+
+    let can_moderate = viewer.is_some_and(AuthUser::can_moderate);
+    let viewer_id = viewer.map(|u| u.id);
+    let mut visible_count = 0usize;
+    let posts: Vec<ForumPostView> = raw_posts
+        .into_iter()
+        .map(|p| {
+            if !p.deleted {
+                visible_count += 1;
+            }
+            let (author_username, author_name) =
+                author_display(&p.author_username, &p.author_display_name);
+            let (has_parent, parent_id, parent_author, parent_preview) = match p.parent_id {
+                Some(pid) => match parent_meta.get(&pid) {
+                    Some((an, pv)) => (true, pid, an.clone(), pv.clone()),
+                    None => (false, 0, String::new(), String::new()),
+                },
+                None => (false, 0, String::new(), String::new()),
+            };
+            let image_url = if p.deleted {
+                String::new()
+            } else {
+                media_url_for(&p.image_path)
+            };
+            let has_image = !image_url.is_empty();
+            let can_delete =
+                !p.deleted && (can_moderate || (viewer_id.is_some() && viewer_id == p.author_id));
+            ForumPostView {
+                id: p.id,
+                parent_id,
+                has_parent,
+                parent_author,
+                parent_preview,
+                author_initial: initial_char(&author_name),
+                author_username,
+                author_name,
+                author_avatar_url: p.author_avatar_url.unwrap_or_default(),
+                body: if p.deleted { String::new() } else { p.body },
+                image_url,
+                has_image,
+                deleted: p.deleted,
+                can_delete,
+                created_short: short_datetime(&p.created_at),
+            }
+        })
+        .collect();
+
+    let (can_reply, reply_blocked_reason) = match viewer {
+        None => (false, String::new()),
+        Some(u) => {
+            if row.locked && !u.can_moderate() {
+                (false, "Тема закрыта для новых ответов".to_string())
+            } else if let Some(msg) = user_posting_block(&state.pool, u).await {
+                (false, msg)
+            } else {
+                (true, String::new())
+            }
+        }
+    };
+
+    let (author_username, author_name) =
+        author_display(&row.author_username, &row.author_display_name);
+    let image_url = media_url_for(&row.image_path);
+    let has_image = !image_url.is_empty();
+    let can_delete = can_moderate || (viewer_id.is_some() && viewer_id == row.author_id);
+
+    Some(ForumTopicDetail {
+        id: row.id,
+        category_slug: row.category_slug,
+        category_name: row.category_name,
+        author_initial: initial_char(&author_name),
+        author_username,
+        author_name,
+        author_avatar_url: row.author_avatar_url.unwrap_or_default(),
+        title: row.title,
+        body: row.body,
+        image_url,
+        has_image,
+        pinned: row.pinned,
+        locked: row.locked,
+        can_moderate,
+        can_delete,
+        can_reply,
+        reply_blocked_reason,
+        created_short: short_datetime(&row.created_at),
+        posts,
+        reply_count: visible_count,
+        notice_ok,
+        notice_err,
+        csrf_token: viewer.map(|u| u.csrf_token.clone()).unwrap_or_default(),
+        is_logged_in: viewer.is_some(),
+    })
+}
+
+fn partial_response(topic: ForumTopicDetail, status: StatusCode) -> Response {
+    let mut res = (
+        status,
+        HtmlTemplate(ForumTopicPartialTemplate {
+            topic,
+            is_partial: true,
+        }),
+    )
+        .into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
+fn wants_partial(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forum-partial")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+fn like_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('%');
+    for ch in input.chars() {
+        match ch {
+            '%' | '_' | '\\' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('%');
+    out
+}
+
+/// GET /forum
+pub async fn forum_index(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Query(q): Query<ForumQuery>,
+    uri: axum::http::Uri,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return crate::routes::pages::not_found_fallback(OptionalUser(user), uri).await;
+    }
+
+    let categories = load_categories(&state.pool).await;
+    let active_cat = q.cat.trim().to_ascii_lowercase();
+    let search_q = q.q.trim().to_string();
+    let page = q.page.max(1);
+    let offset = (page - 1) * TOPICS_PER_PAGE;
+    let has_cat = !active_cat.is_empty();
+    let has_q = !search_q.is_empty();
+    let pattern = like_escape(&search_q);
+
+    let total_topics: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)
+         FROM forum_topics t
+         JOIN forum_categories c ON c.id = t.category_id
+         WHERE t.deleted = 0
+           AND (? = 0 OR LOWER(c.slug) = ?)
+           AND (? = 0 OR t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')",
+    )
+    .bind(has_cat as i64)
+    .bind(&active_cat)
+    .bind(has_q as i64)
+    .bind(&pattern)
+    .bind(&pattern)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+
+    let total_pages = ((total_topics + TOPICS_PER_PAGE - 1) / TOPICS_PER_PAGE).max(1);
+    let safe_page = page.min(total_pages);
+    let safe_offset = if safe_page != page {
+        (safe_page - 1) * TOPICS_PER_PAGE
+    } else {
+        offset
+    };
+
+    let rows = sqlx::query_as::<_, TopicListDbRow>(
+        "SELECT t.id, c.name AS category_name,
+                u.username AS author_username, u.display_name AS author_display_name,
+                u.avatar_url AS author_avatar_url,
+                t.title, t.body, t.image_path, t.pinned, t.locked,
+                (SELECT COUNT(*) FROM forum_posts p WHERE p.topic_id = t.id AND p.deleted = 0) AS reply_count,
+                t.updated_at
+         FROM forum_topics t
+         JOIN forum_categories c ON c.id = t.category_id
+         LEFT JOIN users u ON u.id = t.author_id
+         WHERE t.deleted = 0
+           AND (? = 0 OR LOWER(c.slug) = ?)
+           AND (? = 0 OR t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')
+         ORDER BY t.pinned DESC, t.updated_at DESC, t.id DESC
+         LIMIT ? OFFSET ?",
+    )
+    .bind(has_cat as i64)
+    .bind(&active_cat)
+    .bind(has_q as i64)
+    .bind(&pattern)
+    .bind(&pattern)
+    .bind(TOPICS_PER_PAGE)
+    .bind(safe_offset)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let topics = rows
+        .into_iter()
+        .map(|r| {
+            let (_, author_name) = author_display(&r.author_username, &r.author_display_name);
+            let image_url = media_url_for(&r.image_path);
+            let has_image = !image_url.is_empty();
+            ForumTopicCard {
+                id: r.id,
+                category_name: r.category_name,
+                author_initial: initial_char(&author_name),
+                author_name,
+                author_avatar_url: r.author_avatar_url.unwrap_or_default(),
+                title: r.title,
+                snippet: truncate_chars(&r.body, SNIPPET_CHARS),
+                image_url,
+                has_image,
+                pinned: r.pinned,
+                locked: r.locked,
+                reply_count: r.reply_count,
+                updated_short: short_datetime(&r.updated_at),
+            }
+        })
+        .collect();
+
+    let initial_topic = if q.topic > 0 {
+        load_topic_detail(&state, user.as_ref(), q.topic, String::new(), String::new()).await
+    } else {
+        None
+    };
+    let initial_topic_id = initial_topic.as_ref().map(|t| t.id).unwrap_or(0);
+
+    let can_create_topic = match user.as_ref() {
+        None => false,
+        Some(u) => user_posting_block(&state.pool, u).await.is_none(),
+    };
+
+    let notice_ok = match q.ok.as_str() {
+        "deleted" => "Тема удалена.".to_string(),
+        _ => String::new(),
+    };
+
+    HtmlTemplate(ForumTemplate {
+        nav: NavContext::new("forum", user.as_ref()).with_state(&state),
+        forum_disabled_banner: !state.is_forum_enabled(),
+        categories,
+        active_cat,
+        search_q,
+        topics,
+        page: safe_page,
+        total_pages,
+        can_create_topic,
+        initial_topic_id,
+        initial_topic,
+        is_partial: true,
+        notice_ok,
+        notice_err: q.err,
+    })
+    .into_response()
+}
+
+/// GET /forum/new
+pub async fn forum_new_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Query(q): Query<ForumNewQuery>,
+    uri: axum::http::Uri,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return crate::routes::pages::not_found_fallback(OptionalUser(user), uri).await;
+    }
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/forum/new").into_response();
+    };
+    if let Some(msg) = user_posting_block(&state.pool, &user).await {
+        return Redirect::to(&format!("/forum?err={}", url_encode(&msg))).into_response();
+    }
+    let can_mod = user.can_moderate();
+    let categories: Vec<ForumCategoryItem> = load_categories(&state.pool)
+        .await
+        .into_iter()
+        .filter(|c| can_mod || !c.locked)
+        .collect();
+    let selected_cat = if categories.iter().any(|c| c.slug == q.cat) {
+        q.cat
+    } else {
+        categories
+            .first()
+            .map(|c| c.slug.clone())
+            .unwrap_or_default()
+    };
+
+    HtmlTemplate(ForumNewTemplate {
+        nav: NavContext::new("forum", Some(&user)).with_state(&state),
+        categories,
+        selected_cat,
+        notice_err: q.err,
+    })
+    .into_response()
+}
+
+/// POST /forum/topics
+pub async fn create_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    mut multipart: Multipart,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум недоступен").into_response();
+    }
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/forum/new").into_response();
+    };
+    if let Some(msg) = user_posting_block(&state.pool, &user).await {
+        return Redirect::to(&format!("/forum?err={}", url_encode(&msg))).into_response();
+    }
+
+    let mut csrf_token = String::new();
+    let mut category_slug = String::new();
+    let mut title = String::new();
+    let mut body = String::new();
+    let mut image_name = String::new();
+    let mut image_bytes: Option<Vec<u8>> = None;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "image" {
+            let fname = field.file_name().unwrap_or("").to_string();
+            if let Ok(bytes) = field.bytes().await {
+                if !bytes.is_empty() && !fname.is_empty() {
+                    image_name = fname;
+                    image_bytes = Some(bytes.to_vec());
+                }
+            }
+            continue;
+        }
+        let val = field.text().await.unwrap_or_default();
+        match name.as_str() {
+            "_csrf" => csrf_token = val.trim().to_string(),
+            "category" => category_slug = val.trim().to_ascii_lowercase(),
+            "title" => title = val.trim().to_string(),
+            "body" => {
+                body = val
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .trim()
+                    .to_string()
+            }
+            _ => {}
+        }
+    }
+
+    if !verify_csrf_token(&user, &csrf_token) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    if !state.rate_limiter.allow_forum_post(user.id) {
+        return Redirect::to(&format!(
+            "/forum/new?err={}",
+            url_encode("Слишком частая публикация — подождите немного")
+        ))
+        .into_response();
+    }
+
+    let title_len = title.chars().count();
+    if title_len < 3 || title_len > MAX_TITLE_CHARS {
+        return Redirect::to(&format!(
+            "/forum/new?err={}",
+            url_encode("Заголовок темы должен быть от 3 до 140 символов")
+        ))
+        .into_response();
+    }
+    if body.chars().count() > MAX_TOPIC_BODY_CHARS {
+        return Redirect::to(&format!(
+            "/forum/new?err={}",
+            url_encode("Текст темы не должен быть длиннее 8000 символов")
+        ))
+        .into_response();
+    }
+    if body.is_empty() && image_bytes.is_none() {
+        return Redirect::to(&format!(
+            "/forum/new?err={}",
+            url_encode("Добавьте текст или прикрепите изображение")
+        ))
+        .into_response();
+    }
+    if let Some(ref bytes) = image_bytes {
+        if media::allowed_image_ext(&image_name).is_none() {
+            return Redirect::to(&format!(
+                "/forum/new?err={}",
+                url_encode("Поддерживаются только изображения jpg, png, webp, gif")
+            ))
+            .into_response();
+        }
+        if bytes.len() > media::MAX_FORUM_IMAGE_BYTES {
+            return Redirect::to(&format!(
+                "/forum/new?err={}",
+                url_encode("Изображение слишком большое (максимум 25 МБ)")
+            ))
+            .into_response();
+        }
+    }
+
+    let cat_row: Option<(i64, bool)> =
+        sqlx::query_as("SELECT id, locked FROM forum_categories WHERE LOWER(slug) = ?")
+            .bind(&category_slug)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some((cat_id, cat_locked)) = cat_row else {
+        return Redirect::to(&format!(
+            "/forum/new?err={}",
+            url_encode("Выбранная категория не найдена")
+        ))
+        .into_response();
+    };
+    if cat_locked && !user.can_moderate() {
+        return Redirect::to(&format!(
+            "/forum/new?err={}",
+            url_encode("В эту категорию могут писать только модераторы")
+        ))
+        .into_response();
+    }
+
+    let insert = sqlx::query(
+        "INSERT INTO forum_topics (category_id, author_id, title, body)
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(cat_id)
+    .bind(user.id)
+    .bind(&title)
+    .bind(&body)
+    .execute(&state.pool)
+    .await;
+    let topic_id = match insert {
+        Ok(res) => res.last_insert_rowid(),
+        Err(err) => {
+            return Redirect::to(&format!(
+                "/forum/new?err={}",
+                url_encode(&format!("Не удалось создать тему: {err}"))
+            ))
+            .into_response();
+        }
+    };
+
+    if let Some(bytes) = image_bytes {
+        let media_dir = state.media_dir.clone();
+        match tokio::task::spawn_blocking(move || {
+            media::save_forum_image(&media_dir, "topic", topic_id, &bytes)
+        })
+        .await
+        {
+            Ok(Ok(rel)) => {
+                let _ = sqlx::query("UPDATE forum_topics SET image_path = ? WHERE id = ?")
+                    .bind(&rel)
+                    .bind(topic_id)
+                    .execute(&state.pool)
+                    .await;
+            }
+            Ok(Err(err)) => {
+                tracing::warn!("Ошибка загрузки картинки в тему форума {topic_id}: {err}");
+                let _ = sqlx::query("DELETE FROM forum_topics WHERE id = ?")
+                    .bind(topic_id)
+                    .execute(&state.pool)
+                    .await;
+                return Redirect::to(&format!("/forum/new?err={}", url_encode(&err)))
+                    .into_response();
+            }
+            Err(_) => {
+                let _ = sqlx::query("DELETE FROM forum_topics WHERE id = ?")
+                    .bind(topic_id)
+                    .execute(&state.pool)
+                    .await;
+                return Redirect::to(&format!(
+                    "/forum/new?err={}",
+                    url_encode("Не удалось обработать изображение")
+                ))
+                .into_response();
+            }
+        }
+    }
+
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=created")).into_response()
+}
+
+/// GET /forum/t/{id}
+pub async fn forum_topic_page(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    Query(q): Query<ForumTopicQuery>,
+    uri: axum::http::Uri,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return crate::routes::pages::not_found_fallback(OptionalUser(user), uri).await;
+    }
+    let notice_ok = match q.ok.as_str() {
+        "created" => "Тема опубликована.".to_string(),
+        "replied" => "Ответ добавлен.".to_string(),
+        "pinned" => "Статус закрепления обновлён.".to_string(),
+        "locked" => "Статус темы обновлён.".to_string(),
+        "post_deleted" => "Сообщение удалено.".to_string(),
+        _ => String::new(),
+    };
+    let Some(topic) = load_topic_detail(&state, user.as_ref(), topic_id, notice_ok, q.err).await
+    else {
+        return crate::routes::pages::not_found_fallback(OptionalUser(user), uri).await;
+    };
+
+    HtmlTemplate(ForumTopicTemplate {
+        nav: NavContext::new("forum", user.as_ref()).with_state(&state),
+        topic,
+        is_partial: false,
+    })
+    .into_response()
+}
+
+/// GET /forum/t/{id}/partial
+pub async fn forum_topic_partial(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум недоступен").into_response();
+    }
+    let Some(topic) = load_topic_detail(
+        &state,
+        user.as_ref(),
+        topic_id,
+        String::new(),
+        String::new(),
+    )
+    .await
+    else {
+        return (StatusCode::NOT_FOUND, "Тема не найдена или удалена").into_response();
+    };
+    partial_response(topic, StatusCode::OK)
+}
+
+/// POST /forum/t/{id}/reply
+pub async fn reply_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Response {
+    let as_partial = wants_partial(&headers);
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум недоступен").into_response();
+    }
+    let Some(user) = user else {
+        if as_partial {
+            return (
+                StatusCode::UNAUTHORIZED,
+                "Войдите в аккаунт, чтобы ответить",
+            )
+                .into_response();
+        }
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}")).into_response();
+    };
+
+    let topic_meta: Option<(Option<i64>, bool, bool)> =
+        sqlx::query_as("SELECT author_id, locked, deleted FROM forum_topics WHERE id = ?")
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some((topic_author_id, topic_locked, topic_deleted)) = topic_meta else {
+        return (StatusCode::NOT_FOUND, "Тема не найдена").into_response();
+    };
+    if topic_deleted {
+        return (StatusCode::NOT_FOUND, "Тема удалена").into_response();
+    }
+
+    let fail = |state: AppState, user: AuthUser, msg: String, status: StatusCode| async move {
+        if as_partial {
+            if let Some(detail) =
+                load_topic_detail(&state, Some(&user), topic_id, String::new(), msg.clone()).await
+            {
+                return partial_response(detail, status);
+            }
+            return (status, msg).into_response();
+        }
+        Redirect::to(&format!("/forum/t/{topic_id}?err={}", url_encode(&msg))).into_response()
+    };
+
+    if let Some(msg) = user_posting_block(&state.pool, &user).await {
+        return fail(state, user, msg, StatusCode::FORBIDDEN).await;
+    }
+    if topic_locked && !user.can_moderate() {
+        return fail(
+            state,
+            user,
+            "Тема закрыта для новых ответов".to_string(),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+
+    let mut csrf_token = String::new();
+    let mut parent_raw = String::new();
+    let mut body = String::new();
+    let mut image_name = String::new();
+    let mut image_bytes: Option<Vec<u8>> = None;
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "image" {
+            let fname = field.file_name().unwrap_or("").to_string();
+            if let Ok(bytes) = field.bytes().await {
+                if !bytes.is_empty() && !fname.is_empty() {
+                    image_name = fname;
+                    image_bytes = Some(bytes.to_vec());
+                }
+            }
+            continue;
+        }
+        let val = field.text().await.unwrap_or_default();
+        match name.as_str() {
+            "_csrf" => csrf_token = val.trim().to_string(),
+            "parent_id" => parent_raw = val.trim().to_string(),
+            "body" => {
+                body = val
+                    .replace("\r\n", "\n")
+                    .replace('\r', "\n")
+                    .trim()
+                    .to_string()
+            }
+            _ => {}
+        }
+    }
+
+    if !verify_csrf_token(&user, &csrf_token) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    if !state.rate_limiter.allow_forum_post(user.id) {
+        return fail(
+            state,
+            user,
+            "Слишком частые сообщения — подождите немного".to_string(),
+            StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await;
+    }
+    if body.chars().count() > MAX_REPLY_BODY_CHARS {
+        return fail(
+            state,
+            user,
+            "Ответ не должен быть длиннее 4000 символов".to_string(),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    if body.is_empty() && image_bytes.is_none() {
+        return fail(
+            state,
+            user,
+            "Введите текст ответа или прикрепите изображение".to_string(),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    if let Some(ref bytes) = image_bytes {
+        if media::allowed_image_ext(&image_name).is_none() {
+            return fail(
+                state,
+                user,
+                "Поддерживаются только изображения jpg, png, webp, gif".to_string(),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+        if bytes.len() > media::MAX_FORUM_IMAGE_BYTES {
+            return fail(
+                state,
+                user,
+                "Изображение слишком большое (максимум 25 МБ)".to_string(),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+    }
+
+    let mut parent_id: Option<i64> = None;
+    let mut parent_author_id: Option<i64> = None;
+    if !parent_raw.is_empty() && parent_raw != "0" {
+        if let Ok(pid) = parent_raw.parse::<i64>() {
+            let parent_row: Option<(i64, Option<i64>)> = sqlx::query_as(
+                "SELECT id, author_id FROM forum_posts WHERE id = ? AND topic_id = ? AND deleted = 0",
+            )
+            .bind(pid)
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+            if let Some((valid_id, p_author)) = parent_row {
+                parent_id = Some(valid_id);
+                parent_author_id = p_author;
+            }
+        }
+    }
+
+    let insert = sqlx::query(
+        "INSERT INTO forum_posts (topic_id, parent_id, author_id, body)
+         VALUES (?, ?, ?, ?)",
+    )
+    .bind(topic_id)
+    .bind(parent_id)
+    .bind(user.id)
+    .bind(&body)
+    .execute(&state.pool)
+    .await;
+    let post_id = match insert {
+        Ok(res) => res.last_insert_rowid(),
+        Err(err) => {
+            return fail(
+                state,
+                user,
+                format!("Не удалось сохранить ответ: {err}"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            )
+            .await;
+        }
+    };
+
+    if let Some(bytes) = image_bytes {
+        let media_dir = state.media_dir.clone();
+        match tokio::task::spawn_blocking(move || {
+            media::save_forum_image(&media_dir, "post", post_id, &bytes)
+        })
+        .await
+        {
+            Ok(Ok(rel)) => {
+                let _ = sqlx::query("UPDATE forum_posts SET image_path = ? WHERE id = ?")
+                    .bind(&rel)
+                    .bind(post_id)
+                    .execute(&state.pool)
+                    .await;
+            }
+            Ok(Err(err)) => {
+                tracing::warn!("Ошибка загрузки картинки в ответ форума {post_id}: {err}");
+                let _ = sqlx::query("DELETE FROM forum_posts WHERE id = ?")
+                    .bind(post_id)
+                    .execute(&state.pool)
+                    .await;
+                return fail(state, user, err, StatusCode::BAD_REQUEST).await;
+            }
+            Err(_) => {
+                let _ = sqlx::query("DELETE FROM forum_posts WHERE id = ?")
+                    .bind(post_id)
+                    .execute(&state.pool)
+                    .await;
+                return fail(
+                    state,
+                    user,
+                    "Не удалось обработать изображение".to_string(),
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                )
+                .await;
+            }
+        }
+    }
+
+    let _ = sqlx::query(
+        "UPDATE forum_topics SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
+    )
+    .bind(topic_id)
+    .execute(&state.pool)
+    .await;
+
+    let preview = if body.is_empty() {
+        "[Изображение]".to_string()
+    } else {
+        truncate_chars(&body, 140)
+    };
+    let target_url = format!("/forum/t/{topic_id}");
+    if let Some(pid_author) = parent_author_id {
+        if pid_author != user.id {
+            let _ = sqlx::query(
+                "INSERT INTO notifications (user_id, actor_id, kind, target_url, preview)
+                 VALUES (?, ?, 'forum_reply', ?, ?)",
+            )
+            .bind(pid_author)
+            .bind(user.id)
+            .bind(&target_url)
+            .bind(&preview)
+            .execute(&state.pool)
+            .await;
+        }
+    }
+    if let Some(t_author) = topic_author_id {
+        if t_author != user.id && Some(t_author) != parent_author_id {
+            let _ = sqlx::query(
+                "INSERT INTO notifications (user_id, actor_id, kind, target_url, preview)
+                 VALUES (?, ?, 'forum_reply', ?, ?)",
+            )
+            .bind(t_author)
+            .bind(user.id)
+            .bind(&target_url)
+            .bind(&preview)
+            .execute(&state.pool)
+            .await;
+        }
+    }
+
+    if as_partial {
+        if let Some(detail) = load_topic_detail(
+            &state,
+            Some(&user),
+            topic_id,
+            "Ответ добавлен.".to_string(),
+            String::new(),
+        )
+        .await
+        {
+            return partial_response(detail, StatusCode::OK);
+        }
+    }
+
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=replied")).into_response()
+}
+
+/// POST /forum/t/{id}/pin
+pub async fn toggle_pin_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}")).into_response();
+    };
+    if !user.can_moderate() {
+        return (StatusCode::FORBIDDEN, "Только для модераторов").into_response();
+    }
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let _ = sqlx::query("UPDATE forum_topics SET pinned = CASE WHEN pinned = 1 THEN 0 ELSE 1 END WHERE id = ? AND deleted = 0")
+        .bind(topic_id)
+        .execute(&state.pool)
+        .await;
+    if wants_partial(&headers) {
+        if let Some(detail) = load_topic_detail(
+            &state,
+            Some(&user),
+            topic_id,
+            "Статус закрепления обновлён.".to_string(),
+            String::new(),
+        )
+        .await
+        {
+            return partial_response(detail, StatusCode::OK);
+        }
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=pinned")).into_response()
+}
+
+/// POST /forum/t/{id}/lock
+pub async fn toggle_lock_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}")).into_response();
+    };
+    if !user.can_moderate() {
+        return (StatusCode::FORBIDDEN, "Только для модераторов").into_response();
+    }
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let _ = sqlx::query("UPDATE forum_topics SET locked = CASE WHEN locked = 1 THEN 0 ELSE 1 END WHERE id = ? AND deleted = 0")
+        .bind(topic_id)
+        .execute(&state.pool)
+        .await;
+    if wants_partial(&headers) {
+        if let Some(detail) = load_topic_detail(
+            &state,
+            Some(&user),
+            topic_id,
+            "Статус темы обновлён.".to_string(),
+            String::new(),
+        )
+        .await
+        {
+            return partial_response(detail, StatusCode::OK);
+        }
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=locked")).into_response()
+}
+
+/// POST /forum/t/{id}/delete
+pub async fn delete_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}")).into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let author_id: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT author_id FROM forum_topics WHERE id = ? AND deleted = 0")
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some(author_id) = author_id else {
+        return (StatusCode::NOT_FOUND, "Тема не найдена").into_response();
+    };
+    if !user.can_moderate() && author_id != Some(user.id) {
+        return (StatusCode::FORBIDDEN, "Нет прав на удаление темы").into_response();
+    }
+    let _ = sqlx::query("UPDATE forum_topics SET deleted = 1 WHERE id = ?")
+        .bind(topic_id)
+        .execute(&state.pool)
+        .await;
+    Redirect::to("/forum?ok=deleted").into_response()
+}
+
+/// POST /forum/p/{id}/delete
+pub async fn delete_post(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(post_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/forum").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let row: Option<(i64, Option<i64>)> =
+        sqlx::query_as("SELECT topic_id, author_id FROM forum_posts WHERE id = ? AND deleted = 0")
+            .bind(post_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some((topic_id, author_id)) = row else {
+        return (StatusCode::NOT_FOUND, "Сообщение не найдено").into_response();
+    };
+    if !user.can_moderate() && author_id != Some(user.id) {
+        return (StatusCode::FORBIDDEN, "Нет прав на удаление сообщения").into_response();
+    }
+    let _ = sqlx::query("UPDATE forum_posts SET deleted = 1 WHERE id = ?")
+        .bind(post_id)
+        .execute(&state.pool)
+        .await;
+    if wants_partial(&headers) {
+        if let Some(detail) = load_topic_detail(
+            &state,
+            Some(&user),
+            topic_id,
+            "Сообщение удалено.".to_string(),
+            String::new(),
+        )
+        .await
+        {
+            return partial_response(detail, StatusCode::OK);
+        }
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=post_deleted")).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::extract::FromRequest;
+    use axum::http::Request;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn test_state() -> AppState {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect sqlite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrate");
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role, approved_at)
+             VALUES
+               (1, 'alice', 'hash', 'user', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+               (2, 'bob', 'hash', 'user', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+               (3, 'moduser', 'hash', 'mod', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+        )
+        .execute(&pool)
+        .await
+        .expect("seed users");
+        AppState {
+            pool,
+            media_dir: std::env::temp_dir()
+                .join(format!("mrv-forum-test-{}", crate::auth::random_hex(4))),
+            cookie_secure: false,
+            trust_proxy: false,
+            public_base_url: String::new(),
+            rate_limiter: crate::auth::AuthRateLimiter::default(),
+            banner: std::sync::Arc::default(),
+            forum_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        }
+    }
+
+    async fn test_user(state: &AppState, user_id: i64) -> AuthUser {
+        let (_, csrf) = crate::auth::create_session(&state.pool, user_id, 3600)
+            .await
+            .expect("create session");
+        let (username, role): (String, String) =
+            sqlx::query_as("SELECT username, role FROM users WHERE id = ?")
+                .bind(user_id)
+                .fetch_one(&state.pool)
+                .await
+                .unwrap();
+        AuthUser {
+            id: user_id,
+            username,
+            display_name: String::new(),
+            bio: String::new(),
+            role,
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            approved_at: Some("2026-01-01T00:00:00Z".to_string()),
+            csrf_token: csrf,
+            unread_notifications: 0,
+        }
+    }
+
+    async fn make_multipart(state: &AppState, fields: &[(&str, &str)]) -> Multipart {
+        let boundary = "----mrvtestbound";
+        let mut out = Vec::new();
+        for (k, v) in fields {
+            out.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            out.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes(),
+            );
+        }
+        out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        let req = Request::builder()
+            .method("POST")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(Body::from(out))
+            .unwrap();
+        Multipart::from_request(req, state).await.unwrap()
+    }
+
+    async fn body_string(res: Response) -> String {
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn forum_topic_reply_notifications_and_permissions() {
+        let state = test_state().await;
+        let alice = test_user(&state, 1).await;
+        let bob = test_user(&state, 2).await;
+        let moduser = test_user(&state, 3).await;
+
+        let mp = make_multipart(
+            &state,
+            &[
+                ("_csrf", &alice.csrf_token),
+                ("category", "general"),
+                ("title", "Первая тема <script>alert(1)</script>"),
+                ("body", "Привет, форум!"),
+            ],
+        )
+        .await;
+        let res = create_topic(State(state.clone()), OptionalUser(Some(alice.clone())), mp).await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            res.headers().get(header::LOCATION).unwrap(),
+            "/forum/t/1?ok=created"
+        );
+
+        // Индекс и partial экранируют HTML
+        let res = forum_index(
+            State(state.clone()),
+            OptionalUser(None),
+            Query(ForumQuery::default()),
+            "/forum".parse().unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = body_string(res).await;
+        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+
+        let res = forum_topic_partial(State(state.clone()), OptionalUser(None), Path(1)).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let partial_html = body_string(res).await;
+        assert!(!partial_html.contains("<!doctype html>"));
+        assert!(partial_html.contains("Привет, форум!"));
+
+        // Bob отвечает в тему -> создаётся notification с kind='forum_reply' для Alice
+        let mp = make_multipart(
+            &state,
+            &[("_csrf", &bob.csrf_token), ("body", "Отличный пост!")],
+        )
+        .await;
+        let mut pheaders = HeaderMap::new();
+        pheaders.insert("x-forum-partial", HeaderValue::from_static("1"));
+        let res = reply_topic(
+            State(state.clone()),
+            OptionalUser(Some(bob.clone())),
+            Path(1),
+            pheaders,
+            mp,
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let notifs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM notifications WHERE user_id = 1 AND actor_id = 2 AND kind = 'forum_reply' AND target_url = '/forum/t/1'",
+        )
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        assert_eq!(notifs, 1);
+
+        // Обычный пользователь не может закреплять тему, модератор — может
+        let res = toggle_pin_topic(
+            State(state.clone()),
+            OptionalUser(Some(bob.clone())),
+            Path(1),
+            HeaderMap::new(),
+            Form(ForumCsrfForm {
+                _csrf: bob.csrf_token.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        let res = toggle_pin_topic(
+            State(state.clone()),
+            OptionalUser(Some(moduser.clone())),
+            Path(1),
+            HeaderMap::new(),
+            Form(ForumCsrfForm {
+                _csrf: moduser.csrf_token.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let pinned: bool = sqlx::query_scalar("SELECT pinned FROM forum_topics WHERE id = 1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert!(pinned);
+
+        // Закрытие форума скрывает его от гостей
+        state
+            .forum_enabled
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+        let res = forum_index(
+            State(state.clone()),
+            OptionalUser(None),
+            Query(ForumQuery::default()),
+            "/forum".parse().unwrap(),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        // Soft-delete автором
+        state
+            .forum_enabled
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let res = delete_topic(
+            State(state.clone()),
+            OptionalUser(Some(alice.clone())),
+            Path(1),
+            Form(ForumCsrfForm {
+                _csrf: alice.csrf_token.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::SEE_OTHER);
+        let deleted: bool = sqlx::query_scalar("SELECT deleted FROM forum_topics WHERE id = 1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert!(deleted);
+
+        let _ = std::fs::remove_dir_all(&state.media_dir);
+    }
+
+    #[test]
+    fn encode_forum_image_downscales_and_keeps_small_dimensions() {
+        use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+        use std::io::Cursor;
+
+        let small = DynamicImage::ImageRgb8(RgbImage::from_pixel(400, 300, Rgb([40, 120, 220])));
+        let mut buf = Vec::new();
+        small
+            .write_to(&mut Cursor::new(&mut buf), ImageFormat::Png)
+            .unwrap();
+        let webp = media::encode_forum_image_to_webp(&buf).expect("encode small");
+        let dec = image::load_from_memory(&webp).expect("decode small webp");
+        assert_eq!((dec.width(), dec.height()), (400, 300));
+
+        let large = DynamicImage::ImageRgb8(RgbImage::from_pixel(2400, 1200, Rgb([200, 80, 60])));
+        let mut buf2 = Vec::new();
+        large
+            .write_to(&mut Cursor::new(&mut buf2), ImageFormat::Png)
+            .unwrap();
+        let webp2 = media::encode_forum_image_to_webp(&buf2).expect("encode large");
+        let dec2 = image::load_from_memory(&webp2).expect("decode large webp");
+        assert_eq!((dec2.width(), dec2.height()), (1600, 800));
+    }
+}

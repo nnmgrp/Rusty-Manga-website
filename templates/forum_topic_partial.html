@@ -1,0 +1,166 @@
+<article class="forum-topic-view" data-topic-id="{{ topic.id }}">
+  {% if !topic.notice_ok.is_empty() %}
+    <div class="notice ok">{{ topic.notice_ok }}</div>
+  {% endif %}
+  {% if !topic.notice_err.is_empty() %}
+    <div class="notice err">{{ topic.notice_err }}</div>
+  {% endif %}
+
+  <header class="forum-topic-head">
+    <div class="forum-badges">
+      <a href="/forum?cat={{ topic.category_slug }}" class="draft-badge forum-cat-badge">{{ topic.category_name }}</a>
+      {% if topic.pinned %}<span class="draft-badge forum-badge-accent">Закреплено</span>{% endif %}
+      {% if topic.locked %}<span class="draft-badge">Закрыта</span>{% endif %}
+      <span class="chapter-meta forum-meta-date">{{ topic.created_short }}</span>
+    </div>
+    <h1 class="forum-topic-title">{{ topic.title }}</h1>
+    <div class="forum-topic-meta-row">
+      <div class="forum-author">
+        {% if !topic.author_username.is_empty() %}
+          <a href="/u/{{ topic.author_username }}" class="forum-author-link">
+        {% else %}
+          <span class="forum-author-link">
+        {% endif %}
+            <span class="forum-avatar" aria-hidden="true">
+              {% if !topic.author_avatar_url.is_empty() %}
+                <img src="{{ topic.author_avatar_url }}" alt="" class="avatar-img">
+              {% else %}
+                {{ topic.author_initial }}
+              {% endif %}
+            </span>
+            <span class="forum-author-name">{{ topic.author_name }}</span>
+        {% if !topic.author_username.is_empty() %}
+          </a>
+        {% else %}
+          </span>
+        {% endif %}
+      </div>
+
+      <div class="forum-topic-actions">
+        {% if is_partial %}
+          <a href="/forum/t/{{ topic.id }}" class="text-btn">Открыть отдельно</a>
+        {% endif %}
+        {% if topic.can_moderate %}
+          <form method="post" action="/forum/t/{{ topic.id }}/pin" data-forum-partial-form>
+            <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+            <button type="submit" class="text-btn">{% if topic.pinned %}Открепить{% else %}Закрепить{% endif %}</button>
+          </form>
+          <form method="post" action="/forum/t/{{ topic.id }}/lock" data-forum-partial-form>
+            <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+            <button type="submit" class="text-btn">{% if topic.locked %}Открыть{% else %}Закрыть{% endif %}</button>
+          </form>
+        {% endif %}
+        {% if topic.can_delete %}
+          <form method="post" action="/forum/t/{{ topic.id }}/delete" onsubmit="return confirm('Удалить тему?')">
+            <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+            <button type="submit" class="text-btn danger">Удалить</button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </header>
+
+  {% if !topic.body.is_empty() %}
+    <div class="forum-topic-body">{{ topic.body }}</div>
+  {% endif %}
+  {% if topic.has_image %}
+    <div class="forum-media-wrap">
+      <a href="{{ topic.image_url }}" target="_blank" rel="noopener" class="forum-image-link">
+        <img src="{{ topic.image_url }}" alt="Изображение к теме" class="forum-attached-img" loading="lazy">
+      </a>
+    </div>
+  {% endif %}
+
+  <section class="forum-replies-section">
+    <h2 class="forum-replies-title">Ответы ({{ topic.reply_count }})</h2>
+
+    {% if topic.posts.is_empty() %}
+      <p class="setting-desc">Ответов пока нет. Будьте первым!</p>
+    {% else %}
+      <div class="forum-post-list">
+        {% for post in topic.posts %}
+          <div class="forum-post {% if post.deleted %}is-deleted{% endif %}" id="post-{{ post.id }}">
+            {% if post.deleted %}
+              <div class="chapter-meta">Сообщение удалено</div>
+            {% else %}
+              <div class="forum-post-head">
+                <span class="forum-avatar forum-avatar-sm" aria-hidden="true">
+                  {% if !post.author_avatar_url.is_empty() %}
+                    <img src="{{ post.author_avatar_url }}" alt="" class="avatar-img">
+                  {% else %}
+                    {{ post.author_initial }}
+                  {% endif %}
+                </span>
+                {% if !post.author_username.is_empty() %}
+                  <a href="/u/{{ post.author_username }}" class="forum-author-name">{{ post.author_name }}</a>
+                {% else %}
+                  <span class="forum-author-name">{{ post.author_name }}</span>
+                {% endif %}
+                <span class="chapter-meta">{{ post.created_short }}</span>
+                <div class="forum-post-actions">
+                  {% if topic.can_reply %}
+                    <button type="button" class="text-btn" data-forum-reply-btn data-parent-id="{{ post.id }}" data-parent-author="{{ post.author_name }}">Ответить</button>
+                  {% endif %}
+                  {% if post.can_delete %}
+                    <form method="post" action="/forum/p/{{ post.id }}/delete" data-forum-partial-form onsubmit="return confirm('Удалить сообщение?')">
+                      <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+                      <button type="submit" class="text-btn danger">Удалить</button>
+                    </form>
+                  {% endif %}
+                </div>
+              </div>
+
+              {% if post.has_parent %}
+                <a href="#post-{{ post.parent_id }}" class="forum-quote">
+                  <span class="forum-quote-author">{{ post.parent_author }}:</span>
+                  <span>{{ post.parent_preview }}</span>
+                </a>
+              {% endif %}
+
+              {% if !post.body.is_empty() %}
+                <div class="forum-post-body">{{ post.body }}</div>
+              {% endif %}
+              {% if post.has_image %}
+                <div class="forum-media-wrap">
+                  <a href="{{ post.image_url }}" target="_blank" rel="noopener" class="forum-image-link">
+                    <img src="{{ post.image_url }}" alt="Изображение в ответе" class="forum-attached-img" loading="lazy">
+                  </a>
+                </div>
+              {% endif %}
+            {% endif %}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    <div class="forum-reply-box">
+      {% if topic.can_reply %}
+        <form method="post" action="/forum/t/{{ topic.id }}/reply" enctype="multipart/form-data" class="admin-form" data-forum-partial-form data-forum-reply-form>
+          <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+          <input type="hidden" name="parent_id" value="0" data-forum-parent-input>
+          <div class="forum-reply-target" data-forum-reply-target hidden>
+            <span>Ответ для <strong data-forum-reply-author></strong></span>
+            <button type="button" class="text-btn" data-forum-reply-cancel>Отменить</button>
+          </div>
+          <label class="field">
+            <span>Ваш ответ</span>
+            <textarea name="body" rows="3" maxlength="4000" placeholder="Напишите комментарий…"></textarea>
+          </label>
+          <div class="forum-reply-foot">
+            <label class="forum-file-label">
+              <span>Картинка (необязательно, до 25 МБ)</span>
+              <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp,.gif">
+            </label>
+            <button type="submit" class="btn-primary">Отправить</button>
+          </div>
+        </form>
+      {% else if !topic.is_logged_in %}
+        <div class="forum-login-hint">
+          <a href="/login?next=/forum/t/{{ topic.id }}" class="btn-secondary">Войдите, чтобы ответить</a>
+        </div>
+      {% else if !topic.reply_blocked_reason.is_empty() %}
+        <p class="setting-desc">{{ topic.reply_blocked_reason }}</p>
+      {% endif %}
+    </div>
+  </section>
+</article>

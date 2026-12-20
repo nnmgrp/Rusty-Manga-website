@@ -284,4 +284,309 @@
       if (el) el.hidden = true;
     });
   });
+
+  // Forum: view modes (list | cards | feed) and responsive open modes (page | modal | split)
+  var forumShell = document.getElementById("forum-shell");
+  if (forumShell) {
+    var FORUM_VIEW_KEY = "manga_site_forum_view";
+    var FORUM_OPEN_KEY = "manga_site_forum_open";
+    var forumLayout = document.getElementById("forum-layout");
+    var forumTopics = document.getElementById("forum-topics");
+    var workspaceEl = forumShell.closest(".workspace");
+    var splitPane = document.getElementById("forum-split-pane");
+    var splitBody = document.getElementById("forum-split-body");
+    var splitClose = document.getElementById("forum-split-close");
+    var splitOpenFull = document.getElementById("forum-split-open-full");
+    var modalDialog = document.getElementById("forum-topic-dialog");
+    var modalBody = document.getElementById("forum-modal-body");
+    var modalClose = document.getElementById("forum-modal-close");
+    var modalOpenFull = document.getElementById("forum-modal-open-full");
+    var phoneMedia = window.matchMedia("(max-width: 768px)");
+    var splitCapableMedia = window.matchMedia("(min-width: 960px)");
+    var activeTopicId = "";
+    var activeAbort = null;
+
+    function getSavedForumView() {
+      var v = "feed";
+      try {
+        v = localStorage.getItem(FORUM_VIEW_KEY) || "feed";
+      } catch (e) {}
+      return v === "list" || v === "cards" || v === "feed" ? v : "feed";
+    }
+
+    function getSavedForumOpen() {
+      var m = "modal";
+      try {
+        m = localStorage.getItem(FORUM_OPEN_KEY) || "modal";
+      } catch (e) {}
+      return m === "page" || m === "modal" || m === "split" ? m : "modal";
+    }
+
+    function getEffectiveOpenMode() {
+      if (phoneMedia.matches) return "page";
+      var saved = getSavedForumOpen();
+      if (saved === "split" && !splitCapableMedia.matches) return "modal";
+      return saved;
+    }
+
+    function applyForumView(view) {
+      if (forumTopics) forumTopics.setAttribute("data-forum-view", view);
+      document.querySelectorAll("[data-forum-view-set]").forEach(function (btn) {
+        var active = btn.getAttribute("data-forum-view-set") === view;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    function syncForumOpenButtons() {
+      var eff = getEffectiveOpenMode();
+      document.querySelectorAll("[data-forum-open-set]").forEach(function (btn) {
+        var active = btn.getAttribute("data-forum-open-set") === eff;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    function setTopicParam(id) {
+      try {
+        var url = new URL(window.location.href);
+        if (id) {
+          url.searchParams.set("topic", id);
+        } else {
+          url.searchParams.delete("topic");
+        }
+        window.history.replaceState(null, "", url.toString());
+      } catch (e) {}
+    }
+
+    function markSelectedCard(id) {
+      activeTopicId = id || "";
+      document.querySelectorAll("[data-forum-topic-link]").forEach(function (el) {
+        var match = activeTopicId && el.getAttribute("data-topic-id") === activeTopicId;
+        el.classList.toggle("is-selected", !!match);
+      });
+    }
+
+    function closeSplitPane(clearUrl) {
+      if (forumLayout) forumLayout.classList.remove("is-split");
+      if (workspaceEl) workspaceEl.classList.remove("forum-split-active");
+      if (splitPane) splitPane.hidden = true;
+      if (splitOpenFull) splitOpenFull.hidden = true;
+      markSelectedCard("");
+      if (clearUrl) setTopicParam("");
+    }
+
+    function loadTopicPartial(id, targetEl, fullLinkEl, onErrorNavigate) {
+      if (activeAbort && typeof activeAbort.abort === "function") {
+        activeAbort.abort();
+      }
+      var ctrl = typeof AbortController === "function" ? new AbortController() : null;
+      activeAbort = ctrl;
+      var fullUrl = "/forum/t/" + encodeURIComponent(id);
+      if (fullLinkEl) {
+        fullLinkEl.setAttribute("href", fullUrl);
+        fullLinkEl.hidden = false;
+      }
+      if (targetEl) {
+        targetEl.innerHTML = '<div class="forum-loading">Загрузка темы…</div>';
+      }
+      fetch("/forum/t/" + encodeURIComponent(id) + "/partial", {
+        credentials: "same-origin",
+        headers: { "X-Forum-Partial": "1" },
+        signal: ctrl ? ctrl.signal : undefined
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.text();
+        })
+        .then(function (html) {
+          if (targetEl) {
+            targetEl.innerHTML = html;
+            targetEl.scrollTop = 0;
+          }
+        })
+        .catch(function (err) {
+          if (err && err.name === "AbortError") return;
+          if (onErrorNavigate) {
+            window.location.href = fullUrl;
+          } else if (targetEl) {
+            targetEl.innerHTML = '<div class="notice err">Не удалось загрузить тему.</div>';
+          }
+        });
+    }
+
+    function openTopicInSplit(id, useExistingHtml) {
+      if (!splitPane || !splitBody || !forumLayout) return;
+      if (modalDialog && modalDialog.open) modalDialog.close();
+      forumLayout.classList.add("is-split");
+      if (workspaceEl) workspaceEl.classList.add("forum-split-active");
+      splitPane.hidden = false;
+      markSelectedCard(id);
+      setTopicParam(id);
+      if (splitOpenFull) {
+        splitOpenFull.setAttribute("href", "/forum/t/" + encodeURIComponent(id));
+        splitOpenFull.hidden = false;
+      }
+      if (!useExistingHtml) {
+        loadTopicPartial(id, splitBody, splitOpenFull, false);
+      }
+    }
+
+    function openTopicInModal(id) {
+      if (!modalDialog || !modalBody || typeof modalDialog.showModal !== "function") {
+        window.location.href = "/forum/t/" + encodeURIComponent(id);
+        return;
+      }
+      closeSplitPane(false);
+      markSelectedCard(id);
+      if (!modalDialog.open) modalDialog.showModal();
+      loadTopicPartial(id, modalBody, modalOpenFull, false);
+    }
+
+    applyForumView(getSavedForumView());
+    syncForumOpenButtons();
+
+    var initTopicId = forumShell.getAttribute("data-initial-topic") || "0";
+    if (initTopicId !== "0" && splitCapableMedia.matches) {
+      // Open shared ?topic=ID links directly in the dual-pane view on landscape tablets & desktop
+      openTopicInSplit(initTopicId, true);
+    }
+
+    document.querySelectorAll("[data-forum-view-set]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var next = btn.getAttribute("data-forum-view-set") || "feed";
+        try {
+          localStorage.setItem(FORUM_VIEW_KEY, next);
+        } catch (e) {}
+        applyForumView(next);
+      });
+    });
+
+    document.querySelectorAll("[data-forum-open-set]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var next = btn.getAttribute("data-forum-open-set") || "modal";
+        try {
+          localStorage.setItem(FORUM_OPEN_KEY, next);
+        } catch (e) {}
+        syncForumOpenButtons();
+        var eff = getEffectiveOpenMode();
+        if (eff !== "split") {
+          closeSplitPane(true);
+        }
+        if (eff !== "modal" && modalDialog && modalDialog.open) {
+          modalDialog.close();
+        }
+      });
+    });
+
+    forumShell.addEventListener("click", function (ev) {
+      var link = ev.target.closest("[data-forum-topic-link]");
+      if (!link) return;
+      if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
+        return;
+      }
+      var eff = getEffectiveOpenMode();
+      if (eff === "page") return;
+      var id = link.getAttribute("data-topic-id");
+      if (!id) return;
+      ev.preventDefault();
+      if (eff === "split") {
+        openTopicInSplit(id, false);
+      } else {
+        openTopicInModal(id);
+      }
+    });
+
+    if (splitClose) {
+      splitClose.addEventListener("click", function () {
+        closeSplitPane(true);
+      });
+    }
+    if (modalClose && modalDialog) {
+      modalClose.addEventListener("click", function () {
+        modalDialog.close();
+      });
+    }
+    if (modalDialog) {
+      modalDialog.addEventListener("click", function (ev) {
+        if (ev.target === modalDialog) modalDialog.close();
+      });
+      modalDialog.addEventListener("close", function () {
+        markSelectedCard("");
+      });
+    }
+
+    function handleViewportChange() {
+      syncForumOpenButtons();
+      if (!splitCapableMedia.matches && forumLayout && forumLayout.classList.contains("is-split")) {
+        closeSplitPane(false);
+      }
+      if (phoneMedia.matches && modalDialog && modalDialog.open) {
+        modalDialog.close();
+      }
+    }
+    phoneMedia.addEventListener("change", handleViewportChange);
+    splitCapableMedia.addEventListener("change", handleViewportChange);
+  }
+
+  // Shared delegated handlers for forum reply quote & AJAX mutations inside modal/split panes
+  document.addEventListener("click", function (ev) {
+    var replyBtn = ev.target.closest("[data-forum-reply-btn]");
+    if (replyBtn) {
+      var scope = replyBtn.closest(".forum-topic-view");
+      if (!scope) return;
+      var parentInput = scope.querySelector("[data-forum-parent-input]");
+      var targetBox = scope.querySelector("[data-forum-reply-target]");
+      var authorLabel = scope.querySelector("[data-forum-reply-author]");
+      var textarea = scope.querySelector('textarea[name="body"]');
+      if (parentInput) parentInput.value = replyBtn.getAttribute("data-parent-id") || "0";
+      if (authorLabel) authorLabel.textContent = replyBtn.getAttribute("data-parent-author") || "";
+      if (targetBox) targetBox.hidden = false;
+      if (textarea) {
+        textarea.focus();
+        textarea.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+    var cancelBtn = ev.target.closest("[data-forum-reply-cancel]");
+    if (cancelBtn) {
+      var form = cancelBtn.closest("form");
+      if (!form) return;
+      var pInput = form.querySelector("[data-forum-parent-input]");
+      var tBox = form.querySelector("[data-forum-reply-target]");
+      if (pInput) pInput.value = "0";
+      if (tBox) tBox.hidden = true;
+    }
+  });
+
+  document.addEventListener("submit", function (ev) {
+    if (ev.defaultPrevented) return;
+    var form = ev.target.closest("form[data-forum-partial-form]");
+    if (!form) return;
+    var container = form.closest("#forum-split-body, #forum-modal-body");
+    if (!container) return;
+    ev.preventDefault();
+    var fd = new FormData(form);
+    fetch(form.getAttribute("action"), {
+      method: (form.getAttribute("method") || "POST").toUpperCase(),
+      body: fd,
+      credentials: "same-origin",
+      headers: { "X-Forum-Partial": "1" }
+    })
+      .then(function (res) {
+        return res.text().then(function (html) {
+          return { ok: res.ok, status: res.status, html: html };
+        });
+      })
+      .then(function (result) {
+        if (result.status === 401) {
+          window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+          return;
+        }
+        container.innerHTML = result.html;
+      })
+      .catch(function () {
+        form.submit();
+      });
+  });
 })();

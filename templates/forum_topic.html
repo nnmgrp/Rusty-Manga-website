@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ topic.title }} — Форум — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/forum" class="text-btn forum-back-link">← К форуму</a>
+    <div class="topbar-title">{{ topic.category_name }}</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body forum-topic-page-body">
+    <section class="admin-card forum-topic-card-full">
+      {% include "forum_topic_partial.html" %}
+    </section>
+  </div>
+</div>
+{% endblock %}
