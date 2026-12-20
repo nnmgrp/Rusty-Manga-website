@@ -2,6 +2,8 @@
 
 ## Коммиты
 
+- `0608156` (2026-12-20) — Lock fixed sidebar with 100svh, fix mobile grid/meta/tap highlight, add lossy WebP presets and bulk recompress
+- `0052a9d` (2026-12-20) — Merge origin/main and update README with commit list
 - `0e0788c` (2026-12-20) — Add switchable inner/page scroll modes to eliminate tablet toolbar jump
 - `d983efa` (2026-12-20) — Redesign mobile 4-tab nav with Menu sheet, clean search bar and pin 100dvh layout
 - `3904de9` (2026-12-20) — Lock read.html body to fixed 100dvh to stop tablet viewport bounce
