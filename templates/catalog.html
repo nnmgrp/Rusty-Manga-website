@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Каталог — Читалка{% endblock %}
 {% block content %}
-<header class="topbar">
-  <form class="topbar-inner" method="get" action="/">
+<header class="topbar catalog-topbar">
+  <form class="topbar-inner catalog-filters" method="get" action="/">
     <div class="search-box">
       <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input type="search" class="search-input" name="q" value="{{ q }}" placeholder="Поиск по названию или автору…" aria-label="Поиск">
+      <input type="search" class="search-input" name="q" value="{{ q }}" placeholder="Поиск" aria-label="Поиск">
     </div>
     <div class="topbar-actions">
       <select class="select-ctrl" name="format" onchange="this.form.submit()" aria-label="Формат">

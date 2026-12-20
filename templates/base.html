@@ -127,30 +127,87 @@
         <svg class="ic" viewBox="0 0 24 24"><path d="M4 4h4v16H4z"/><path d="M10 4h4v16h-4z"/><path d="m16.5 5 3.5 14"/></svg>
         <span>Библиотека</span>
       </a>
-      <a href="/history" class="mob-btn {% if nav.active == "history" %}active{% endif %}">
-        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-        <span>История</span>
-      </a>
-      {% if nav.is_moderator %}
-      <a href="/mod/reports" class="mob-btn {% if nav.active.starts_with("mod") %}active{% endif %}">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
-        <span>Модерация</span>
-      </a>
-      {% endif %}
-      {% if nav.is_admin %}
-      <a href="/admin" class="mob-btn {% if nav.active == "admin" %}active{% endif %}">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-        <span>Админка</span>
-      </a>
-      {% else %}
-      {% if !nav.is_logged_in %}
-      <a href="/login" class="mob-btn {% if nav.active == "auth" %}active{% endif %}">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>
-        <span>Войти</span>
-      </a>
-      {% endif %}
-      {% endif %}
+      <button type="button" id="mobile-menu-btn" class="mob-btn {% if nav.active == "history" || nav.active == "account" || nav.active.starts_with("mod") || nav.active == "admin" || nav.active == "auth" %}active{% endif %}" aria-expanded="false" aria-controls="mobile-menu-sheet">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+        <span>Меню</span>
+      </button>
     </nav>
+
+    <dialog class="mobile-menu-dialog" id="mobile-menu-sheet" aria-label="Меню">
+      <div class="mobile-menu-sheet">
+        <div class="mobile-menu-head">
+          <span class="mobile-menu-title">Меню</span>
+          <button type="button" class="mobile-menu-close" id="mobile-menu-close" aria-label="Закрыть меню" autofocus>&times;</button>
+        </div>
+
+        <div class="mobile-menu-account">
+          {% if nav.is_logged_in %}
+            <div class="mobile-menu-user">
+              <span class="sb-user-avatar" aria-hidden="true">
+                <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+              </span>
+              <span class="sb-user-info">
+                <span class="sb-user-name">{{ nav.username }}</span>
+                {% if !nav.role_label.is_empty() %}
+                  <span class="sb-user-role">{{ nav.role_label }}</span>
+                {% endif %}
+              </span>
+            </div>
+            <div class="mobile-menu-account-actions">
+              <a href="/account" class="mobile-menu-link {% if nav.active == "account" %}active{% endif %}">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><circle cx="12" cy="11" r="2"/></svg>
+                <span>Безопасность и аккаунт</span>
+              </a>
+              <form method="post" action="/logout" class="mobile-menu-logout-form">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <button type="submit" class="mobile-menu-logout-btn">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+                  <span>Выйти</span>
+                </button>
+              </form>
+            </div>
+          {% else %}
+            <div class="mobile-menu-auth">
+              <a href="/login" class="btn-primary mobile-menu-auth-btn">Войти</a>
+              <a href="/login?tab=register" class="btn-secondary mobile-menu-auth-btn">Регистрация</a>
+            </div>
+          {% endif %}
+        </div>
+
+        <nav class="mobile-menu-nav" aria-label="Дополнительные разделы">
+          <a href="/history" class="mobile-menu-link {% if nav.active == "history" %}active{% endif %}">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            <span>История</span>
+          </a>
+          {% if nav.is_moderator %}
+          <a href="/mod/reports" class="mobile-menu-link {% if nav.active.starts_with("mod") %}active{% endif %}">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>Модерация</span>
+          </a>
+          {% endif %}
+          {% if nav.is_admin %}
+          <a href="/admin" class="mobile-menu-link {% if nav.active == "admin" %}active{% endif %}">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Админка</span>
+          </a>
+          {% endif %}
+        </nav>
+
+        <div class="mobile-menu-theme">
+          <span class="mobile-menu-label">Тема</span>
+          <div class="seg mobile-theme-seg" role="group" aria-label="Тема оформления">
+            <button type="button" class="seg-btn" data-theme-set="light" data-theme-effective>
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+              <span>Светлая</span>
+            </button>
+            <button type="button" class="seg-btn" data-theme-set="dark" data-theme-effective>
+              <svg class="ic" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+              <span>Тёмная</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </dialog>
   </div>
   <script src="/static/site.js"></script>
   {% block scripts %}{% endblock %}
