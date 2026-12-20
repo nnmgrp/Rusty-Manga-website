@@ -8,6 +8,7 @@ use sqlx::FromRow;
 use crate::auth::{AuthUser, NavContext, OptionalUser};
 use crate::models::{format_chapter_number, SeriesCatalogRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
+use crate::thumbs;
 
 #[derive(Deserialize, Default)]
 pub struct CatalogQuery {
@@ -57,14 +58,19 @@ pub async fn catalog(
     .await;
 
     match rows {
-        Ok(series) => HtmlTemplate(CatalogTemplate {
-            nav: NavContext::new("catalog", user.as_ref()),
-            q: query.q,
-            format: query.format,
-            status: query.status,
-            series,
-        })
-        .into_response(),
+        Ok(mut series) => {
+            for item in &mut series {
+                item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
+            }
+            HtmlTemplate(CatalogTemplate {
+                nav: NavContext::new("catalog", user.as_ref()),
+                q: query.q,
+                format: query.format,
+                status: query.status,
+                series,
+            })
+            .into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Ошибка чтения каталога: {err}"),
@@ -341,6 +347,8 @@ pub struct LibraryCardRow {
     pub slug: String,
     pub title: String,
     pub cover_path: String,
+    #[sqlx(skip)]
+    pub thumb_url: String,
     pub lib_status: String,
     pub total_chapters: i64,
     pub read_chapters: i64,
@@ -348,7 +356,9 @@ pub struct LibraryCardRow {
 
 impl LibraryCardRow {
     pub fn cover_url(&self) -> String {
-        if self.cover_path.is_empty() {
+        if !self.thumb_url.is_empty() {
+            self.thumb_url.clone()
+        } else if self.cover_path.is_empty() {
             String::new()
         } else {
             format!("/media/{}", self.cover_path.trim_start_matches('/'))
@@ -421,12 +431,17 @@ pub async fn library(
     .await;
 
     match rows {
-        Ok(items) => HtmlTemplate(LibraryTemplate {
-            nav: NavContext::new("library", Some(user)),
-            tab,
-            items,
-        })
-        .into_response(),
+        Ok(mut items) => {
+            for item in &mut items {
+                item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
+            }
+            HtmlTemplate(LibraryTemplate {
+                nav: NavContext::new("library", Some(user)),
+                tab,
+                items,
+            })
+            .into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Ошибка чтения библиотеки: {err}"),
@@ -447,6 +462,8 @@ pub struct UpdateRow {
     pub series_slug: String,
     pub series_title: String,
     pub cover_path: String,
+    #[sqlx(skip)]
+    pub thumb_url: String,
     pub is_read: bool,
 }
 
@@ -460,7 +477,9 @@ impl UpdateRow {
     }
 
     pub fn cover_url(&self) -> String {
-        if self.cover_path.is_empty() {
+        if !self.thumb_url.is_empty() {
+            self.thumb_url.clone()
+        } else if self.cover_path.is_empty() {
             String::new()
         } else {
             format!("/media/{}", self.cover_path.trim_start_matches('/'))
@@ -501,11 +520,16 @@ pub async fn updates(State(state): State<AppState>, OptionalUser(user): Optional
     .await;
 
     match rows {
-        Ok(items) => HtmlTemplate(UpdatesTemplate {
-            nav: NavContext::new("updates", user.as_ref()),
-            items,
-        })
-        .into_response(),
+        Ok(mut items) => {
+            for item in &mut items {
+                item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
+            }
+            HtmlTemplate(UpdatesTemplate {
+                nav: NavContext::new("updates", user.as_ref()),
+                items,
+            })
+            .into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Ошибка чтения обновлений: {err}"),
@@ -524,6 +548,8 @@ pub struct HistoryRow {
     pub series_slug: String,
     pub series_title: String,
     pub cover_path: String,
+    #[sqlx(skip)]
+    pub thumb_url: String,
     pub page: i64,
     pub total_pages: i64,
     pub is_read: bool,
@@ -540,7 +566,9 @@ impl HistoryRow {
     }
 
     pub fn cover_url(&self) -> String {
-        if self.cover_path.is_empty() {
+        if !self.thumb_url.is_empty() {
+            self.thumb_url.clone()
+        } else if self.cover_path.is_empty() {
             String::new()
         } else {
             format!("/media/{}", self.cover_path.trim_start_matches('/'))
@@ -599,11 +627,16 @@ pub async fn history(State(state): State<AppState>, OptionalUser(user): Optional
     .await;
 
     match rows {
-        Ok(items) => HtmlTemplate(HistoryTemplate {
-            nav: NavContext::new("history", Some(user)),
-            items,
-        })
-        .into_response(),
+        Ok(mut items) => {
+            for item in &mut items {
+                item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
+            }
+            HtmlTemplate(HistoryTemplate {
+                nav: NavContext::new("history", Some(user)),
+                items,
+            })
+            .into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Ошибка чтения истории: {err}"),

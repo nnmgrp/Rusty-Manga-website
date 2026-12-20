@@ -5,6 +5,7 @@ mod db;
 mod media;
 mod models;
 mod routes;
+mod thumbs;
 
 use std::env;
 use std::fs;
@@ -44,12 +45,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // CLI-режимы:
     //   cargo run -- import <slug> <num> <folder> [title]
     //   cargo run -- set-role <username> <user|mod|admin>
+    //   cargo run -- rebuild-thumbs [--force]
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("import") => return cli::run_import(&pool, &cfg.media_dir, &args[1..]).await,
         Some("set-role") => {
             cli::run_set_role(&pool, &args[1..]).await?;
             return Ok(());
+        }
+        Some("rebuild-thumbs") => {
+            return cli::run_rebuild_thumbs(&pool, &cfg.media_dir, &args[1..]).await;
         }
         _ => {}
     }
@@ -260,16 +265,24 @@ fn is_loopback_bind(bind: &str) -> bool {
 async fn mrv_cache_headers(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let mut res = next.run(req).await;
-    if res.status().is_success() && path.starts_with("/static/mrv/") {
-        let val = if path.ends_with("/embed.js") || path.ends_with("/index.html") {
+    if !res.status().is_success() {
+        return res;
+    }
+    let val = if path.starts_with("/static/mrv/") {
+        if path.ends_with("/embed.js") || path.ends_with("/index.html") {
             "no-cache"
         } else if path.ends_with(".wasm") || path.ends_with(".js") {
             "public, max-age=31536000, immutable"
         } else {
             return res;
-        };
-        res.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static(val));
-    }
+        }
+    } else if path.starts_with("/media/") {
+        // Имена обложек и их миниатюр перезаписываются при смене обложки — без immutable.
+        "public, max-age=86400"
+    } else {
+        return res;
+    };
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(val));
     res
 }

@@ -11,6 +11,7 @@ use crate::auth::{verify_csrf_token, AuthUser, NavContext, OptionalUser};
 use crate::media::{self, RawUploadFile};
 use crate::models::{ChapterRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
+use crate::thumbs;
 
 #[derive(Deserialize)]
 pub struct AdminCsrfForm {
@@ -263,10 +264,28 @@ pub async fn create_series(
     let genres_json = serde_json::to_string(&genres).unwrap_or_else(|_| "[]".to_string());
 
     let cover_path = match cover_file {
-        Some(f) => match media::save_series_cover(&state.media_dir, &slug, &f.name, &f.bytes) {
-            Ok(rel) => rel,
-            Err(err) => return redirect_err(&err),
-        },
+        Some(f) => {
+            let media_dir = state.media_dir.clone();
+            let slug_owned = slug.clone();
+            match tokio::task::spawn_blocking(move || -> Result<String, String> {
+                if media::allowed_image_ext(&f.name).is_none() {
+                    return Err("Обложка должна быть в формате jpg, png, webp или gif".to_string());
+                }
+                let thumb_jpeg = thumbs::encode_cover_thumb_jpeg(&f.bytes)?;
+                let rel = media::save_series_cover(&media_dir, &slug_owned, &f.name, &f.bytes)?;
+                if let Err(err) = thumbs::write_cover_thumb_bytes(&media_dir, &rel, &thumb_jpeg) {
+                    let _ = fs::remove_file(media_dir.join(&rel));
+                    return Err(err);
+                }
+                Ok(rel)
+            })
+            .await
+            {
+                Ok(Ok(rel)) => rel,
+                Ok(Err(err)) => return redirect_err(&err),
+                Err(_) => return redirect_err("Ошибка обработки обложки"),
+            }
+        }
         None => String::new(),
     };
 
@@ -484,6 +503,7 @@ pub async fn delete_series(
 
     let _ = fs::remove_dir_all(state.media_dir.join(format!("series/{series_id}")));
     if let Some(rel) = cover.filter(|s| !s.is_empty()) {
+        thumbs::remove_thumb_for_cover(&state.media_dir, &rel);
         let _ = fs::remove_file(state.media_dir.join(rel));
     }
 
@@ -659,15 +679,38 @@ pub async fn edit_series_submit(
 
     let mut cover_path = series.cover_path.clone();
     if let Some(f) = cover_file {
-        match media::save_series_cover(&state.media_dir, &series.slug, &f.name, &f.bytes) {
-            Ok(rel) => {
+        let media_dir = state.media_dir.clone();
+        let slug_owned = series.slug.clone();
+        let old_cover = cover_path.clone();
+        match tokio::task::spawn_blocking(move || -> Result<String, String> {
+            if media::allowed_image_ext(&f.name).is_none() {
+                return Err("Обложка должна быть в формате jpg, png, webp или gif".to_string());
+            }
+            // Валидируем и пережимаем до перезаписи оригинала, чтобы битый файл не испортил старую обложку.
+            let thumb_jpeg = thumbs::encode_cover_thumb_jpeg(&f.bytes)?;
+            let rel = media::save_series_cover(&media_dir, &slug_owned, &f.name, &f.bytes)?;
+            if let Err(err) = thumbs::write_cover_thumb_bytes(&media_dir, &rel, &thumb_jpeg) {
+                if old_cover != rel {
+                    let _ = fs::remove_file(media_dir.join(&rel));
+                }
+                return Err(err);
+            }
+            Ok(rel)
+        })
+        .await
+        {
+            Ok(Ok(rel)) => {
                 let old_cover = cover_path.clone();
                 cover_path = rel;
                 if !old_cover.is_empty() && old_cover != cover_path {
                     let _ = fs::remove_file(state.media_dir.join(&old_cover));
+                    if thumbs::thumb_rel_path(&old_cover) != thumbs::thumb_rel_path(&cover_path) {
+                        thumbs::remove_thumb_for_cover(&state.media_dir, &old_cover);
+                    }
                 }
             }
-            Err(err) => return redirect_err_to(&back, &err),
+            Ok(Err(err)) => return redirect_err_to(&back, &err),
+            Err(_) => return redirect_err_to(&back, "Ошибка обработки обложки"),
         }
     }
 

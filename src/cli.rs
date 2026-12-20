@@ -4,6 +4,7 @@ use std::path::Path;
 use sqlx::SqlitePool;
 
 use crate::media::{self, RawUploadFile};
+use crate::thumbs;
 
 pub async fn run_import(
     pool: &SqlitePool,
@@ -91,5 +92,48 @@ pub async fn run_set_role(
         return Err(format!("Пользователь '{username}' не найден").into());
     }
     println!("Пользователю '{username}' назначена роль '{role}'.");
+    Ok(())
+}
+
+pub async fn run_rebuild_thumbs(
+    pool: &SqlitePool,
+    media_dir: &Path,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut force = false;
+    for arg in args {
+        match arg.as_str() {
+            "--force" => force = true,
+            other => {
+                eprintln!(
+                    "Неизвестный аргумент '{other}'. Использование:\n  cargo run -- rebuild-thumbs [--force]"
+                );
+                std::process::exit(2);
+            }
+        }
+    }
+
+    let covers: Vec<String> = sqlx::query_scalar(
+        "SELECT cover_path FROM series WHERE TRIM(cover_path) != '' ORDER BY id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let media_dir = media_dir.to_path_buf();
+    let summary = tokio::task::spawn_blocking(move || {
+        thumbs::rebuild_thumbs_for_covers(&media_dir, &covers, force)
+    })
+    .await?;
+
+    println!(
+        "Миниатюры обложек: пересобрано {}, пропущено {}, ошибок {}.",
+        summary.rebuilt, summary.skipped, summary.errors
+    );
+    println!(
+        "Размер: оригиналы {} → миниатюры {} (экономия {}).",
+        thumbs::format_bytes_human(i128::from(summary.orig_bytes)),
+        thumbs::format_bytes_human(i128::from(summary.thumb_bytes)),
+        thumbs::format_bytes_human(summary.saved_bytes()),
+    );
     Ok(())
 }

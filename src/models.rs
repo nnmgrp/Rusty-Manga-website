@@ -65,12 +65,16 @@ pub struct SeriesCatalogRow {
     pub status: String,
     pub format: String,
     pub cover_path: String,
+    #[sqlx(skip)]
+    pub thumb_url: String,
     pub chapter_count: i64,
 }
 
 impl SeriesCatalogRow {
     pub fn cover_url(&self) -> String {
-        if self.cover_path.is_empty() {
+        if !self.thumb_url.is_empty() {
+            self.thumb_url.clone()
+        } else if self.cover_path.is_empty() {
             String::new()
         } else {
             format!("/media/{}", self.cover_path.trim_start_matches('/'))
