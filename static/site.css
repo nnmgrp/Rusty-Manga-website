@@ -132,7 +132,8 @@ a { color: inherit; text-decoration: none; }
 
 .shell.sidebar-collapsed .brand-text,
 .shell.sidebar-collapsed .nav-label,
-.shell.sidebar-collapsed .sb-theme-seg { display: none; }
+.shell.sidebar-collapsed .sb-theme-seg,
+.shell.sidebar-collapsed .scroll-mode-btn { display: none; }
 .shell.sidebar-collapsed .sb-head { flex-direction: column; gap: 10px; padding-bottom: 12px; }
 
 .sb-nav { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -180,6 +181,68 @@ a { color: inherit; text-decoration: none; }
 }
 .seg-btn .ic { width: 15px; height: 15px; }
 .seg-btn.active { background: var(--panel-solid); color: var(--text); box-shadow: var(--shadow-sm); }
+.scroll-mode-btn {
+  width: 100%; height: 32px; padding: 0 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  font-size: 12.5px; font-weight: 500; text-align: center; white-space: nowrap;
+}
+.scroll-mode-btn:hover { background: var(--surface-hover); color: var(--text); }
+.scroll-mode-btn.is-page { background: var(--accent-soft); border-color: transparent; color: var(--accent-strong); font-weight: 600; }
+
+/* Scroll modes: inner app-shell vs document page scroll */
+html[data-scroll-mode="inner"],
+html[data-scroll-mode="inner"] body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html[data-scroll-mode="inner"] .shell {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+html[data-scroll-mode="inner"] .sidebar {
+  position: relative;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+}
+html[data-scroll-mode="inner"] .sb-nav {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+html[data-scroll-mode="inner"] .workspace {
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+html[data-scroll-mode="page"],
+html[data-scroll-mode="page"] body {
+  height: auto;
+  overflow-x: clip;
+  overflow-y: auto;
+}
+html[data-scroll-mode="page"] .sidebar {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  height: auto;
+  max-height: none;
+  overflow: hidden;
+}
+html[data-scroll-mode="page"] .workspace {
+  margin-left: var(--sidebar-w);
+  transition: margin-left 180ms ease;
+}
+html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace {
+  margin-left: var(--sidebar-rail);
+}
 
 /* Workspace & wide container */
 .workspace {
@@ -491,6 +554,7 @@ a { color: inherit; text-decoration: none; }
 }
 .mobile-menu-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .mobile-theme-seg .seg-btn { height: 36px; gap: 6px; font-size: 13px; font-weight: 500; }
+.mobile-menu-theme .scroll-mode-btn { height: 36px; font-size: 13px; }
 @media (min-width: 769px) {
   .mobile-menu-dialog { display: none !important; }
 }
@@ -514,7 +578,9 @@ a { color: inherit; text-decoration: none; }
 @media (max-width: 768px) {
   .sidebar { display: none; }
   .mobile-nav { display: flex; }
-  .workspace { padding-bottom: 64px; }
+  .workspace { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  html[data-scroll-mode="page"] .workspace,
+  html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace { margin-left: 0; }
   .topbar-inner { padding: 0 16px; }
   .catalog-topbar { height: auto; min-height: 60px; }
   .catalog-filters { flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
