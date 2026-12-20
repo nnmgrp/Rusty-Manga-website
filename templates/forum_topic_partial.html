@@ -1,4 +1,4 @@
-<article class="forum-topic-view" data-topic-id="{{ topic.id }}">
+<article class="forum-topic-view" data-topic-id="{{ topic.id }}" data-topic-cat="{{ topic.category_name }}" data-topic-title="{{ topic.title }}" data-csrf="{{ topic.csrf_token }}">
   {% if !topic.notice_ok.is_empty() %}
     <div class="notice ok">{{ topic.notice_ok }}</div>
   {% endif %}
@@ -7,13 +7,6 @@
   {% endif %}
 
   <header class="forum-topic-head">
-    <div class="forum-badges">
-      <a href="/forum?cat={{ topic.category_slug }}" class="draft-badge forum-cat-badge">{{ topic.category_name }}</a>
-      {% if topic.pinned %}<span class="draft-badge forum-badge-accent">Закреплено</span>{% endif %}
-      {% if topic.locked %}<span class="draft-badge">Закрыта</span>{% endif %}
-      <span class="chapter-meta forum-meta-date">{{ topic.created_short }}</span>
-    </div>
-    <h1 class="forum-topic-title">{{ topic.title }}</h1>
     <div class="forum-topic-meta-row">
       <div class="forum-author">
         {% if !topic.author_username.is_empty() %}
@@ -28,7 +21,15 @@
                 {{ topic.author_initial }}
               {% endif %}
             </span>
-            <span class="forum-author-name">{{ topic.author_name }}</span>
+            <span class="forum-author-stack">
+              <span class="forum-author-line">
+                <span class="forum-author-name">{{ topic.author_name }}</span>
+                {% if !topic.author_role_label.is_empty() %}
+                  <span class="forum-role-badge">{{ topic.author_role_label }}</span>
+                {% endif %}
+              </span>
+              <span class="chapter-meta">{{ topic.created_short }}</span>
+            </span>
         {% if !topic.author_username.is_empty() %}
           </a>
         {% else %}
@@ -37,9 +38,11 @@
       </div>
 
       <div class="forum-topic-actions">
-        {% if is_partial %}
-          <a href="/forum/t/{{ topic.id }}" class="text-btn">Открыть отдельно</a>
+        {% if !is_partial %}
+          <a href="/forum?cat={{ topic.category_slug }}" class="forum-cat-chip">{{ topic.category_name }}</a>
         {% endif %}
+        {% if topic.pinned %}<span class="forum-cat-chip is-accent">Закреплено</span>{% endif %}
+        {% if topic.locked %}<span class="forum-cat-chip">Закрыта</span>{% endif %}
         {% if topic.can_moderate %}
           <form method="post" action="/forum/t/{{ topic.id }}/pin" data-forum-partial-form>
             <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
@@ -58,6 +61,8 @@
         {% endif %}
       </div>
     </div>
+
+    <h1 class="forum-topic-title">{{ topic.title }}</h1>
   </header>
 
   {% if !topic.body.is_empty() %}
@@ -70,6 +75,34 @@
       </a>
     </div>
   {% endif %}
+
+  <div class="forum-engagement-bar">
+    <form method="post" action="/forum/t/{{ topic.id }}/like" class="forum-inline-form">
+      <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+      <button type="submit" class="forum-eng-btn forum-like-btn {% if topic.is_liked %}is-active{% endif %}" data-forum-like-btn data-topic-id="{{ topic.id }}" data-logged-in="{% if topic.is_logged_in %}1{% else %}0{% endif %}" aria-pressed="{% if topic.is_liked %}true{% else %}false{% endif %}" title="Нравится">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+        <span data-forum-like-count>{{ topic.like_count }}</span>
+      </button>
+    </form>
+
+    <span class="forum-eng-stat" title="Ответы">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>{{ topic.replies_label }}</span>
+    </span>
+
+    <span class="forum-eng-stat" title="Просмотры">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>{{ topic.views }}</span>
+    </span>
+
+    <form method="post" action="/forum/t/{{ topic.id }}/bookmark" class="forum-inline-form">
+      <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
+      <button type="submit" class="forum-eng-btn forum-bookmark-btn {% if topic.is_bookmarked %}is-active{% endif %}" data-forum-bookmark-btn data-topic-id="{{ topic.id }}" data-logged-in="{% if topic.is_logged_in %}1{% else %}0{% endif %}" aria-pressed="{% if topic.is_bookmarked %}true{% else %}false{% endif %}" title="В закладки">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        <span class="forum-bm-label">{% if topic.is_bookmarked %}В закладках{% else %}В закладки{% endif %}</span>
+      </button>
+    </form>
+  </div>
 
   <section class="forum-replies-section">
     <h2 class="forum-replies-title">Ответы ({{ topic.reply_count }})</h2>
@@ -95,6 +128,9 @@
                   <a href="/u/{{ post.author_username }}" class="forum-author-name">{{ post.author_name }}</a>
                 {% else %}
                   <span class="forum-author-name">{{ post.author_name }}</span>
+                {% endif %}
+                {% if !post.author_role_label.is_empty() %}
+                  <span class="forum-role-badge">{{ post.author_role_label }}</span>
                 {% endif %}
                 <span class="chapter-meta">{{ post.created_short }}</span>
                 <div class="forum-post-actions">
@@ -147,11 +183,12 @@
             <textarea name="body" rows="3" maxlength="4000" placeholder="Напишите комментарий…"></textarea>
           </label>
           <div class="forum-reply-foot">
-            <label class="forum-file-label">
-              <span>Картинка (необязательно, до 25 МБ)</span>
-              <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp,.gif">
+            <label class="forum-file-picker">
+              <svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              <span class="forum-file-text" data-forum-file-name>Прикрепить фото (до 25 МБ)</span>
+              <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp,.gif" data-forum-file-input>
             </label>
-            <button type="submit" class="btn-primary">Отправить</button>
+            <button type="submit" class="btn-primary forum-reply-submit">Отправить</button>
           </div>
         </form>
       {% else if !topic.is_logged_in %}

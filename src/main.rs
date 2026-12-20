@@ -184,6 +184,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/forum/t/{id}/pin", post(routes::forum::toggle_pin_topic))
         .route("/forum/t/{id}/lock", post(routes::forum::toggle_lock_topic))
+        .route("/forum/t/{id}/like", post(routes::forum::toggle_like_topic))
+        .route(
+            "/forum/t/{id}/bookmark",
+            post(routes::forum::toggle_bookmark_topic),
+        )
         .route("/forum/t/{id}/delete", post(routes::forum::delete_topic))
         .route("/forum/p/{id}/delete", post(routes::forum::delete_post))
         .route("/history", get(routes::pages::history))

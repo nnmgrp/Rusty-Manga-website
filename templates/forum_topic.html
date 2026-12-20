@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ topic.title }} — Форум — Читалка{% endblock %}
 {% block content %}
-<header class="topbar">
-  <div class="topbar-inner">
+<header class="topbar forum-topbar">
+  <div class="topbar-inner forum-topbar-inner">
     <a href="/forum" class="text-btn forum-back-link">← К форуму</a>
-    <div class="topbar-title">{{ topic.category_name }}</div>
+    <div class="topbar-title forum-crumb-topbar">Форум › {{ topic.category_name }} › {{ topic.title }}</div>
   </div>
 </header>
 
-<div class="page-container">
+<div class="page-container forum-topic-page-wrap">
   <div class="page-body forum-topic-page-body">
     <section class="admin-card forum-topic-card-full">
       {% include "forum_topic_partial.html" %}

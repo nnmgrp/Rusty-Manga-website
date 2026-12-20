@@ -24,6 +24,8 @@ pub struct ForumQuery {
     #[serde(default)]
     pub q: String,
     #[serde(default)]
+    pub sort: String,
+    #[serde(default)]
     pub page: i64,
     #[serde(default)]
     pub topic: i64,
@@ -71,11 +73,16 @@ struct TopicListDbRow {
     author_username: Option<String>,
     author_display_name: Option<String>,
     author_avatar_url: Option<String>,
+    author_role: Option<String>,
     title: String,
     body: String,
     image_path: String,
     pinned: bool,
     locked: bool,
+    views: i64,
+    like_count: i64,
+    is_liked: bool,
+    is_bookmarked: bool,
     reply_count: i64,
     updated_at: String,
 }
@@ -87,13 +94,19 @@ pub struct ForumTopicCard {
     pub author_name: String,
     pub author_avatar_url: String,
     pub author_initial: String,
+    pub author_role_label: &'static str,
     pub title: String,
     pub snippet: String,
     pub image_url: String,
     pub has_image: bool,
     pub pinned: bool,
     pub locked: bool,
+    pub views: i64,
+    pub like_count: i64,
+    pub is_liked: bool,
+    pub is_bookmarked: bool,
     pub reply_count: i64,
+    pub replies_label: String,
     pub updated_short: String,
 }
 
@@ -107,11 +120,16 @@ struct TopicDetailDbRow {
     author_username: Option<String>,
     author_display_name: Option<String>,
     author_avatar_url: Option<String>,
+    author_role: Option<String>,
     title: String,
     body: String,
     image_path: String,
     pinned: bool,
     locked: bool,
+    views: i64,
+    like_count: i64,
+    is_liked: bool,
+    is_bookmarked: bool,
     created_at: String,
 }
 
@@ -123,6 +141,7 @@ struct ForumPostDbRow {
     author_username: Option<String>,
     author_display_name: Option<String>,
     author_avatar_url: Option<String>,
+    author_role: Option<String>,
     body: String,
     image_path: String,
     deleted: bool,
@@ -140,6 +159,7 @@ pub struct ForumPostView {
     pub author_name: String,
     pub author_avatar_url: String,
     pub author_initial: String,
+    pub author_role_label: &'static str,
     pub body: String,
     pub image_url: String,
     pub has_image: bool,
@@ -157,12 +177,17 @@ pub struct ForumTopicDetail {
     pub author_name: String,
     pub author_avatar_url: String,
     pub author_initial: String,
+    pub author_role_label: &'static str,
     pub title: String,
     pub body: String,
     pub image_url: String,
     pub has_image: bool,
     pub pinned: bool,
     pub locked: bool,
+    pub views: i64,
+    pub like_count: i64,
+    pub is_liked: bool,
+    pub is_bookmarked: bool,
     pub can_moderate: bool,
     pub can_delete: bool,
     pub can_reply: bool,
@@ -170,6 +195,7 @@ pub struct ForumTopicDetail {
     pub created_short: String,
     pub posts: Vec<ForumPostView>,
     pub reply_count: usize,
+    pub replies_label: String,
     pub notice_ok: String,
     pub notice_err: String,
     pub csrf_token: String,
@@ -183,7 +209,9 @@ struct ForumTemplate {
     forum_disabled_banner: bool,
     categories: Vec<ForumCategoryItem>,
     active_cat: String,
+    active_sort: &'static str,
     search_q: String,
+    stats_summary: String,
     topics: Vec<ForumTopicCard>,
     page: i64,
     total_pages: i64,
@@ -235,6 +263,32 @@ fn author_display(username: &Option<String>, display_name: &Option<String>) -> (
         _ => "Удалённый пользователь".to_string(),
     };
     (uname, name)
+}
+
+fn role_badge_label(role: Option<&str>) -> &'static str {
+    match role {
+        Some("admin") => "Админ",
+        Some("mod") => "Модератор",
+        _ => "",
+    }
+}
+
+fn plural_ru(n: i64, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
+    let abs = n.abs() % 100;
+    let last = abs % 10;
+    if (11..=19).contains(&abs) {
+        many
+    } else if last == 1 {
+        one
+    } else if (2..=4).contains(&last) {
+        few
+    } else {
+        many
+    }
+}
+
+fn replies_label(count: i64) -> String {
+    format!("{count} {}", plural_ru(count, "ответ", "ответа", "ответов"))
 }
 
 fn initial_char(name: &str) -> String {
@@ -310,19 +364,35 @@ async fn load_topic_detail(
     state: &AppState,
     viewer: Option<&AuthUser>,
     topic_id: i64,
+    count_view: bool,
     notice_ok: String,
     notice_err: String,
 ) -> Option<ForumTopicDetail> {
+    if count_view {
+        let _ =
+            sqlx::query("UPDATE forum_topics SET views = views + 1 WHERE id = ? AND deleted = 0")
+                .bind(topic_id)
+                .execute(&state.pool)
+                .await;
+    }
+
+    let viewer_id_sql = viewer.map(|u| u.id).unwrap_or(-1);
     let row = sqlx::query_as::<_, TopicDetailDbRow>(
         "SELECT t.id, t.category_id, c.slug AS category_slug, c.name AS category_name,
                 t.author_id, u.username AS author_username, u.display_name AS author_display_name,
-                u.avatar_url AS author_avatar_url,
-                t.title, t.body, t.image_path, t.pinned, t.locked, t.created_at
+                u.avatar_url AS author_avatar_url, u.role AS author_role,
+                t.title, t.body, t.image_path, t.pinned, t.locked, t.views,
+                (SELECT COUNT(*) FROM forum_likes fl WHERE fl.topic_id = t.id) AS like_count,
+                EXISTS(SELECT 1 FROM forum_likes fl WHERE fl.topic_id = t.id AND fl.user_id = ?) AS is_liked,
+                EXISTS(SELECT 1 FROM forum_bookmarks fb WHERE fb.topic_id = t.id AND fb.user_id = ?) AS is_bookmarked,
+                t.created_at
          FROM forum_topics t
          JOIN forum_categories c ON c.id = t.category_id
          LEFT JOIN users u ON u.id = t.author_id
          WHERE t.id = ? AND t.deleted = 0",
     )
+    .bind(viewer_id_sql)
+    .bind(viewer_id_sql)
     .bind(topic_id)
     .fetch_optional(&state.pool)
     .await
@@ -333,6 +403,7 @@ async fn load_topic_detail(
     let raw_posts = sqlx::query_as::<_, ForumPostDbRow>(
         "SELECT p.id, p.parent_id, p.author_id, u.username AS author_username,
                 u.display_name AS author_display_name, u.avatar_url AS author_avatar_url,
+                u.role AS author_role,
                 p.body, p.image_path, p.deleted, p.created_at
          FROM forum_posts p
          LEFT JOIN users u ON u.id = p.author_id
@@ -391,6 +462,7 @@ async fn load_topic_detail(
                 parent_author,
                 parent_preview,
                 author_initial: initial_char(&author_name),
+                author_role_label: role_badge_label(p.author_role.as_deref()),
                 author_username,
                 author_name,
                 author_avatar_url: p.author_avatar_url.unwrap_or_default(),
@@ -428,6 +500,7 @@ async fn load_topic_detail(
         category_slug: row.category_slug,
         category_name: row.category_name,
         author_initial: initial_char(&author_name),
+        author_role_label: role_badge_label(row.author_role.as_deref()),
         author_username,
         author_name,
         author_avatar_url: row.author_avatar_url.unwrap_or_default(),
@@ -437,6 +510,10 @@ async fn load_topic_detail(
         has_image,
         pinned: row.pinned,
         locked: row.locked,
+        views: row.views,
+        like_count: row.like_count,
+        is_liked: row.is_liked,
+        is_bookmarked: row.is_bookmarked,
         can_moderate,
         can_delete,
         can_reply,
@@ -444,6 +521,7 @@ async fn load_topic_detail(
         created_short: short_datetime(&row.created_at),
         posts,
         reply_count: visible_count,
+        replies_label: replies_label(visible_count as i64),
         notice_ok,
         notice_err,
         csrf_token: viewer.map(|u| u.csrf_token.clone()).unwrap_or_default(),
@@ -502,28 +580,51 @@ pub async fn forum_index(
     let categories = load_categories(&state.pool).await;
     let active_cat = q.cat.trim().to_ascii_lowercase();
     let search_q = q.q.trim().to_string();
+    let viewer_id_sql = user.as_ref().map(|u| u.id).unwrap_or(-1);
+    let active_sort: &'static str = match q.sort.trim().to_ascii_lowercase().as_str() {
+        "replies" => "replies",
+        "views" => "views",
+        "images" => "images",
+        "saved" if user.is_some() => "saved",
+        _ => "new",
+    };
+    let only_images = if active_sort == "images" { 1i64 } else { 0i64 };
+    let only_saved = if active_sort == "saved" { 1i64 } else { 0i64 };
+
     let page = q.page.max(1);
     let offset = (page - 1) * TOPICS_PER_PAGE;
     let has_cat = !active_cat.is_empty();
     let has_q = !search_q.is_empty();
     let pattern = like_escape(&search_q);
 
-    let total_topics: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)
+    let (total_topics, total_replies): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*),
+                COALESCE(SUM((SELECT COUNT(*) FROM forum_posts p WHERE p.topic_id = t.id AND p.deleted = 0)), 0)
          FROM forum_topics t
          JOIN forum_categories c ON c.id = t.category_id
          WHERE t.deleted = 0
            AND (? = 0 OR LOWER(c.slug) = ?)
-           AND (? = 0 OR t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')",
+           AND (? = 0 OR t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')
+           AND (? = 0 OR t.image_path <> '')
+           AND (? = 0 OR EXISTS(SELECT 1 FROM forum_bookmarks fb WHERE fb.topic_id = t.id AND fb.user_id = ?))",
     )
     .bind(has_cat as i64)
     .bind(&active_cat)
     .bind(has_q as i64)
     .bind(&pattern)
     .bind(&pattern)
+    .bind(only_images)
+    .bind(only_saved)
+    .bind(viewer_id_sql)
     .fetch_one(&state.pool)
     .await
-    .unwrap_or(0);
+    .unwrap_or((0, 0));
+
+    let stats_summary = format!(
+        "{total_topics} {} · {total_replies} {}",
+        plural_ru(total_topics, "тема", "темы", "тем"),
+        plural_ru(total_replies, "ответ", "ответа", "ответов"),
+    );
 
     let total_pages = ((total_topics + TOPICS_PER_PAGE - 1) / TOPICS_PER_PAGE).max(1);
     let safe_page = page.min(total_pages);
@@ -533,11 +634,20 @@ pub async fn forum_index(
         offset
     };
 
-    let rows = sqlx::query_as::<_, TopicListDbRow>(
+    let order_by = match active_sort {
+        "replies" => "t.pinned DESC, reply_count DESC, t.updated_at DESC, t.id DESC",
+        "views" => "t.pinned DESC, t.views DESC, t.updated_at DESC, t.id DESC",
+        _ => "t.pinned DESC, t.updated_at DESC, t.id DESC",
+    };
+
+    let list_sql = format!(
         "SELECT t.id, c.name AS category_name,
                 u.username AS author_username, u.display_name AS author_display_name,
-                u.avatar_url AS author_avatar_url,
-                t.title, t.body, t.image_path, t.pinned, t.locked,
+                u.avatar_url AS author_avatar_url, u.role AS author_role,
+                t.title, t.body, t.image_path, t.pinned, t.locked, t.views,
+                (SELECT COUNT(*) FROM forum_likes fl WHERE fl.topic_id = t.id) AS like_count,
+                EXISTS(SELECT 1 FROM forum_likes fl WHERE fl.topic_id = t.id AND fl.user_id = ?) AS is_liked,
+                EXISTS(SELECT 1 FROM forum_bookmarks fb WHERE fb.topic_id = t.id AND fb.user_id = ?) AS is_bookmarked,
                 (SELECT COUNT(*) FROM forum_posts p WHERE p.topic_id = t.id AND p.deleted = 0) AS reply_count,
                 t.updated_at
          FROM forum_topics t
@@ -546,19 +656,28 @@ pub async fn forum_index(
          WHERE t.deleted = 0
            AND (? = 0 OR LOWER(c.slug) = ?)
            AND (? = 0 OR t.title LIKE ? ESCAPE '\\' OR t.body LIKE ? ESCAPE '\\')
-         ORDER BY t.pinned DESC, t.updated_at DESC, t.id DESC
-         LIMIT ? OFFSET ?",
-    )
-    .bind(has_cat as i64)
-    .bind(&active_cat)
-    .bind(has_q as i64)
-    .bind(&pattern)
-    .bind(&pattern)
-    .bind(TOPICS_PER_PAGE)
-    .bind(safe_offset)
-    .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+           AND (? = 0 OR t.image_path <> '')
+           AND (? = 0 OR EXISTS(SELECT 1 FROM forum_bookmarks fb WHERE fb.topic_id = t.id AND fb.user_id = ?))
+         ORDER BY {order_by}
+         LIMIT ? OFFSET ?"
+    );
+
+    let rows = sqlx::query_as::<_, TopicListDbRow>(&list_sql)
+        .bind(viewer_id_sql)
+        .bind(viewer_id_sql)
+        .bind(has_cat as i64)
+        .bind(&active_cat)
+        .bind(has_q as i64)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(only_images)
+        .bind(only_saved)
+        .bind(viewer_id_sql)
+        .bind(TOPICS_PER_PAGE)
+        .bind(safe_offset)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
 
     let topics = rows
         .into_iter()
@@ -570,6 +689,7 @@ pub async fn forum_index(
                 id: r.id,
                 category_name: r.category_name,
                 author_initial: initial_char(&author_name),
+                author_role_label: role_badge_label(r.author_role.as_deref()),
                 author_name,
                 author_avatar_url: r.author_avatar_url.unwrap_or_default(),
                 title: r.title,
@@ -578,6 +698,11 @@ pub async fn forum_index(
                 has_image,
                 pinned: r.pinned,
                 locked: r.locked,
+                views: r.views,
+                like_count: r.like_count,
+                is_liked: r.is_liked,
+                is_bookmarked: r.is_bookmarked,
+                replies_label: replies_label(r.reply_count),
                 reply_count: r.reply_count,
                 updated_short: short_datetime(&r.updated_at),
             }
@@ -585,7 +710,15 @@ pub async fn forum_index(
         .collect();
 
     let initial_topic = if q.topic > 0 {
-        load_topic_detail(&state, user.as_ref(), q.topic, String::new(), String::new()).await
+        load_topic_detail(
+            &state,
+            user.as_ref(),
+            q.topic,
+            true,
+            String::new(),
+            String::new(),
+        )
+        .await
     } else {
         None
     };
@@ -606,7 +739,9 @@ pub async fn forum_index(
         forum_disabled_banner: !state.is_forum_enabled(),
         categories,
         active_cat,
+        active_sort,
         search_q,
+        stats_summary,
         topics,
         page: safe_page,
         total_pages,
@@ -863,7 +998,8 @@ pub async fn forum_topic_page(
         "post_deleted" => "Сообщение удалено.".to_string(),
         _ => String::new(),
     };
-    let Some(topic) = load_topic_detail(&state, user.as_ref(), topic_id, notice_ok, q.err).await
+    let Some(topic) =
+        load_topic_detail(&state, user.as_ref(), topic_id, true, notice_ok, q.err).await
     else {
         return crate::routes::pages::not_found_fallback(OptionalUser(user), uri).await;
     };
@@ -889,6 +1025,7 @@ pub async fn forum_topic_partial(
         &state,
         user.as_ref(),
         topic_id,
+        true,
         String::new(),
         String::new(),
     )
@@ -938,8 +1075,15 @@ pub async fn reply_topic(
 
     let fail = |state: AppState, user: AuthUser, msg: String, status: StatusCode| async move {
         if as_partial {
-            if let Some(detail) =
-                load_topic_detail(&state, Some(&user), topic_id, String::new(), msg.clone()).await
+            if let Some(detail) = load_topic_detail(
+                &state,
+                Some(&user),
+                topic_id,
+                false,
+                String::new(),
+                msg.clone(),
+            )
+            .await
             {
                 return partial_response(detail, status);
             }
@@ -1173,6 +1317,7 @@ pub async fn reply_topic(
             &state,
             Some(&user),
             topic_id,
+            false,
             "Ответ добавлен.".to_string(),
             String::new(),
         )
@@ -1211,6 +1356,7 @@ pub async fn toggle_pin_topic(
             &state,
             Some(&user),
             topic_id,
+            false,
             "Статус закрепления обновлён.".to_string(),
             String::new(),
         )
@@ -1248,6 +1394,7 @@ pub async fn toggle_lock_topic(
             &state,
             Some(&user),
             topic_id,
+            false,
             "Статус темы обновлён.".to_string(),
             String::new(),
         )
@@ -1257,6 +1404,130 @@ pub async fn toggle_lock_topic(
         }
     }
     Redirect::to(&format!("/forum/t/{topic_id}?ok=locked")).into_response()
+}
+
+/// POST /forum/t/{id}/like
+pub async fn toggle_like_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let as_partial = wants_partial(&headers);
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум недоступен").into_response();
+    }
+    let Some(user) = user else {
+        if as_partial {
+            return (StatusCode::UNAUTHORIZED, "Войдите в аккаунт").into_response();
+        }
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}")).into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM forum_topics WHERE id = ? AND deleted = 0")
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    if exists.is_none() {
+        return (StatusCode::NOT_FOUND, "Тема не найдена").into_response();
+    }
+    let deleted_rows = sqlx::query("DELETE FROM forum_likes WHERE topic_id = ? AND user_id = ?")
+        .bind(topic_id)
+        .bind(user.id)
+        .execute(&state.pool)
+        .await
+        .map(|r| r.rows_affected())
+        .unwrap_or(0);
+    let liked = if deleted_rows > 0 {
+        false
+    } else {
+        let _ = sqlx::query("INSERT OR IGNORE INTO forum_likes (topic_id, user_id) VALUES (?, ?)")
+            .bind(topic_id)
+            .bind(user.id)
+            .execute(&state.pool)
+            .await;
+        true
+    };
+    let like_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM forum_likes WHERE topic_id = ?")
+        .bind(topic_id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+    if as_partial {
+        return axum::Json(serde_json::json!({
+            "ok": true,
+            "liked": liked,
+            "likeCount": like_count,
+        }))
+        .into_response();
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}")).into_response()
+}
+
+/// POST /forum/t/{id}/bookmark
+pub async fn toggle_bookmark_topic(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(topic_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let as_partial = wants_partial(&headers);
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум недоступен").into_response();
+    }
+    let Some(user) = user else {
+        if as_partial {
+            return (StatusCode::UNAUTHORIZED, "Войдите в аккаунт").into_response();
+        }
+        return Redirect::to(&format!("/login?next=/forum/t/{topic_id}")).into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let exists: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM forum_topics WHERE id = ? AND deleted = 0")
+            .bind(topic_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    if exists.is_none() {
+        return (StatusCode::NOT_FOUND, "Тема не найдена").into_response();
+    }
+    let deleted_rows =
+        sqlx::query("DELETE FROM forum_bookmarks WHERE topic_id = ? AND user_id = ?")
+            .bind(topic_id)
+            .bind(user.id)
+            .execute(&state.pool)
+            .await
+            .map(|r| r.rows_affected())
+            .unwrap_or(0);
+    let bookmarked = if deleted_rows > 0 {
+        false
+    } else {
+        let _ =
+            sqlx::query("INSERT OR IGNORE INTO forum_bookmarks (topic_id, user_id) VALUES (?, ?)")
+                .bind(topic_id)
+                .bind(user.id)
+                .execute(&state.pool)
+                .await;
+        true
+    };
+    if as_partial {
+        return axum::Json(serde_json::json!({
+            "ok": true,
+            "bookmarked": bookmarked,
+        }))
+        .into_response();
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}")).into_response()
 }
 
 /// POST /forum/t/{id}/delete
@@ -1328,6 +1599,7 @@ pub async fn delete_post(
             &state,
             Some(&user),
             topic_id,
+            false,
             "Сообщение удалено.".to_string(),
             String::new(),
         )
@@ -1563,6 +1835,101 @@ mod tests {
             .await
             .unwrap();
         assert!(deleted);
+
+        let _ = std::fs::remove_dir_all(&state.media_dir);
+    }
+
+    #[tokio::test]
+    async fn forum_views_likes_bookmarks_and_sort_work() {
+        let state = test_state().await;
+        let alice = test_user(&state, 1).await;
+        let bob = test_user(&state, 2).await;
+
+        let mp = make_multipart(
+            &state,
+            &[
+                ("_csrf", &alice.csrf_token),
+                ("category", "general"),
+                ("title", "Тема с просмотрами"),
+                ("body", "Проверяем реакции и закладки."),
+            ],
+        )
+        .await;
+        assert_eq!(
+            create_topic(State(state.clone()), OptionalUser(Some(alice.clone())), mp)
+                .await
+                .status(),
+            StatusCode::SEE_OTHER
+        );
+
+        // Открытие partial увеличивает views, а повторный лайк/закладка переключаются
+        let _ = forum_topic_partial(
+            State(state.clone()),
+            OptionalUser(Some(bob.clone())),
+            Path(1),
+        )
+        .await;
+        let views: i64 = sqlx::query_scalar("SELECT views FROM forum_topics WHERE id = 1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(views, 1);
+
+        let mut pheaders = HeaderMap::new();
+        pheaders.insert("x-forum-partial", HeaderValue::from_static("1"));
+        let res = toggle_like_topic(
+            State(state.clone()),
+            OptionalUser(Some(bob.clone())),
+            Path(1),
+            pheaders.clone(),
+            Form(ForumCsrfForm {
+                _csrf: bob.csrf_token.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let like_json: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(like_json["liked"], true);
+        assert_eq!(like_json["likeCount"], 1);
+
+        let res = toggle_bookmark_topic(
+            State(state.clone()),
+            OptionalUser(Some(bob.clone())),
+            Path(1),
+            pheaders,
+            Form(ForumCsrfForm {
+                _csrf: bob.csrf_token.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let bm_json: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(bm_json["bookmarked"], true);
+
+        // Фильтр Закладки возвращает тему для Bob, но не для Alice
+        let res_bob = forum_index(
+            State(state.clone()),
+            OptionalUser(Some(bob)),
+            Query(ForumQuery {
+                sort: "saved".to_string(),
+                ..Default::default()
+            }),
+            "/forum?sort=saved".parse().unwrap(),
+        )
+        .await;
+        assert!(body_string(res_bob).await.contains("Тема с просмотрами"));
+
+        let res_alice = forum_index(
+            State(state.clone()),
+            OptionalUser(Some(alice)),
+            Query(ForumQuery {
+                sort: "saved".to_string(),
+                ..Default::default()
+            }),
+            "/forum?sort=saved".parse().unwrap(),
+        )
+        .await;
+        assert!(!body_string(res_alice).await.contains("Тема с просмотрами"));
 
         let _ = std::fs::remove_dir_all(&state.media_dir);
     }

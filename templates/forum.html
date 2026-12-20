@@ -1,69 +1,130 @@
 {% extends "base.html" %}
 {% block title %}Форум — Читалка{% endblock %}
 {% block content %}
-<header class="topbar">
-  <div class="topbar-inner">
-    <div class="topbar-title">Форум</div>
+<header class="topbar forum-topbar">
+  <div class="topbar-inner forum-topbar-inner">
+    <div class="forum-topbar-heading">
+      <div class="topbar-title">Форум</div>
+      <div class="forum-topbar-sub">{{ stats_summary }} · <span id="forum-mode-subtitle">Лента</span></div>
+    </div>
     <div class="topbar-actions">
       {% if can_create_topic %}
-        <a href="/forum/new{% if !active_cat.is_empty() %}?cat={{ active_cat }}{% endif %}" class="btn-primary forum-new-btn">Новая тема</a>
+        <a href="/forum/new{% if !active_cat.is_empty() %}?cat={{ active_cat }}{% endif %}" class="btn-primary forum-new-btn">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Новая тема</span>
+        </a>
       {% endif %}
     </div>
   </div>
 </header>
 
-<div class="forum-shell" id="forum-shell" data-initial-topic="{{ initial_topic_id }}">
-  <div class="forum-layout {% if initial_topic.is_some() %}has-initial-topic{% endif %}" id="forum-layout">
-    <div class="forum-list-pane" id="forum-list-pane">
-      <div class="forum-list-inner">
-        {% if forum_disabled_banner %}
-          <div class="notice err">Форум сейчас выключен для пользователей — его видят только администраторы.</div>
-        {% endif %}
-        {% if !notice_ok.is_empty() %}
-          <div class="notice ok">{{ notice_ok }}</div>
-        {% endif %}
-        {% if !notice_err.is_empty() %}
-          <div class="notice err">{{ notice_err }}</div>
-        {% endif %}
+<div class="forum-shell" id="forum-shell" data-initial-topic="{{ initial_topic_id }}" data-csrf="{{ nav.csrf_token }}">
+  <div class="forum-toolbar-wrap">
+    {% if forum_disabled_banner %}
+      <div class="notice err forum-top-notice">Форум сейчас выключен для пользователей — его видят только администраторы.</div>
+    {% endif %}
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok forum-top-notice">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err forum-top-notice">{{ notice_err }}</div>
+    {% endif %}
 
-        <nav class="tabs-bar forum-cats" aria-label="Категории форума">
-          <a href="/forum{% if !search_q.is_empty() %}?q={{ search_q }}{% endif %}" class="tab-btn {% if active_cat.is_empty() %}active{% endif %}">Все темы</a>
-          {% for cat in categories %}
-            <a href="/forum?cat={{ cat.slug }}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="tab-btn {% if active_cat == cat.slug %}active{% endif %}" title="{{ cat.description }}">
-              {{ cat.name }} <span class="forum-cat-count">{{ cat.topic_count }}</span>
-            </a>
-          {% endfor %}
-        </nav>
+    <div class="forum-toolbar">
+      <nav class="forum-cats" aria-label="Категории форума">
+        <a href="/forum{% if active_sort != "new" %}?sort={{ active_sort }}{% endif %}{% if !search_q.is_empty() %}{% if active_sort != "new" %}&{% else %}?{% endif %}q={{ search_q }}{% endif %}" class="forum-cat-pill {% if active_cat.is_empty() %}active{% endif %}">Все темы</a>
+        {% for cat in categories %}
+          <a href="/forum?cat={{ cat.slug }}{% if active_sort != "new" %}&sort={{ active_sort }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="forum-cat-pill {% if active_cat == cat.slug %}active{% endif %}" title="{{ cat.description }}">
+            <span>{{ cat.name }}</span>
+            <span class="forum-cat-count">{{ cat.topic_count }}</span>
+          </a>
+        {% endfor %}
+      </nav>
 
-        <div class="forum-controls">
-          <form method="get" action="/forum" class="forum-search-form">
-            {% if !active_cat.is_empty() %}
-              <input type="hidden" name="cat" value="{{ active_cat }}">
-            {% endif %}
-            <input type="search" name="q" value="{{ search_q }}" placeholder="Поиск по темам" class="forum-search-input">
-            <button type="submit" class="btn-secondary forum-search-btn">Найти</button>
-          </form>
+      <div class="forum-toolbar-right">
+        <form method="get" action="/forum" class="forum-search-form">
+          {% if !active_cat.is_empty() %}
+            <input type="hidden" name="cat" value="{{ active_cat }}">
+          {% endif %}
+          {% if active_sort != "new" %}
+            <input type="hidden" name="sort" value="{{ active_sort }}">
+          {% endif %}
+          <span class="forum-search-wrap">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" name="q" value="{{ search_q }}" placeholder="Поиск по темам…" class="forum-search-input">
+          </span>
+          <button type="submit" class="btn-secondary forum-search-btn">Найти</button>
+        </form>
 
-          <div class="forum-mode-bars">
-            <div class="seg forum-view-seg" role="group" aria-label="Вид списка тем">
-              <button type="button" class="seg-btn" data-forum-view-set="list" title="Строчный список">Строки</button>
-              <button type="button" class="seg-btn" data-forum-view-set="cards" title="Превью с картинками">Карточки</button>
-              <button type="button" class="seg-btn" data-forum-view-set="feed" title="Лента">Лента</button>
-            </div>
+        <div class="forum-mode-bars">
+          <div class="seg forum-view-seg" role="group" aria-label="Вид списка тем">
+            <button type="button" class="seg-btn" data-forum-view-set="list" title="Строчный список">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              <span>Строки</span>
+            </button>
+            <button type="button" class="seg-btn" data-forum-view-set="cards" title="Превью с картинками">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span>Карточки</span>
+            </button>
+            <button type="button" class="seg-btn" data-forum-view-set="feed" title="Лента">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/></svg>
+              <span>Лента</span>
+            </button>
+          </div>
 
-            <div class="seg forum-open-seg" role="group" aria-label="Как открывать темы">
-              <button type="button" class="seg-btn" data-forum-open-set="page" title="Открывать как отдельную страницу">Страница</button>
-              <button type="button" class="seg-btn" data-forum-open-set="modal" title="Открывать во всплывающем окне">Окно</button>
-              <button type="button" class="seg-btn forum-open-split-btn" data-forum-open-set="split" title="Два окна рядом">Два окна</button>
-            </div>
+          <div class="seg forum-open-seg" role="group" aria-label="Как открывать темы">
+            <button type="button" class="seg-btn" data-forum-open-set="page" title="Открывать как отдельную страницу">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+              <span>Страница</span>
+            </button>
+            <button type="button" class="seg-btn" data-forum-open-set="modal" title="Открывать во всплывающем окне">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/></svg>
+              <span>Окно</span>
+            </button>
+            <button type="button" class="seg-btn forum-open-split-btn" data-forum-open-set="split" title="Два окна рядом">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>
+              <span>Два окна</span>
+            </button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
 
+  <div class="forum-layout {% if initial_topic.is_some() %}has-initial-topic{% endif %}" id="forum-layout">
+    <div class="forum-list-pane" id="forum-list-pane">
+      <div class="forum-pane-head" id="forum-pane-head">
+        <span class="forum-pane-title" id="forum-list-title">Лента тем</span>
+        <form method="get" action="/forum" class="forum-sort-form" id="forum-sort-form">
+          {% if !active_cat.is_empty() %}
+            <input type="hidden" name="cat" value="{{ active_cat }}">
+          {% endif %}
+          {% if !search_q.is_empty() %}
+            <input type="hidden" name="q" value="{{ search_q }}">
+          {% endif %}
+          <label class="forum-sort-label">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></svg>
+            <select name="sort" class="forum-sort-select" aria-label="Сортировка и фильтр">
+              <option value="new" {% if active_sort == "new" %}selected{% endif %}>Сначала новые</option>
+              <option value="replies" {% if active_sort == "replies" %}selected{% endif %}>По ответам</option>
+              <option value="views" {% if active_sort == "views" %}selected{% endif %}>По просмотрам</option>
+              <option value="images" {% if active_sort == "images" %}selected{% endif %}>С фото</option>
+              {% if nav.is_logged_in %}
+                <option value="saved" {% if active_sort == "saved" %}selected{% endif %}>Закладки</option>
+              {% endif %}
+            </select>
+          </label>
+        </form>
+      </div>
+
+      <div class="forum-list-inner">
         {% if topics.is_empty() %}
           <div class="empty-state">
             <div class="empty-title">Тем пока нет</div>
             <div>
-              {% if can_create_topic %}
+              {% if active_sort == "saved" %}
+                В закладках пока пусто — нажмите на значок закладки у понравившейся темы.
+              {% else if can_create_topic %}
                 Создайте первую тему, чтобы начать обсуждение.
               {% else %}
                 Войдите в аккаунт, чтобы создавать темы и отвечать.
@@ -74,43 +135,72 @@
           <div class="forum-topics" id="forum-topics" data-forum-view="feed">
             {% for t in topics %}
               <a href="/forum/t/{{ t.id }}" class="forum-item {% if t.pinned %}is-pinned{% endif %}" data-forum-topic-link data-topic-id="{{ t.id }}">
-                {% if t.has_image %}
-                  <div class="forum-item-media">
-                    <img src="{{ t.image_url }}" alt="" loading="lazy">
-                  </div>
-                {% else %}
-                  <div class="forum-item-media is-placeholder" aria-hidden="true">
-                    <span>{{ t.category_name }}</span>
-                  </div>
-                {% endif %}
-
-                <div class="forum-item-content">
-                  <div class="forum-item-head">
-                    <span class="forum-avatar forum-avatar-sm" aria-hidden="true">
-                      {% if !t.author_avatar_url.is_empty() %}
-                        <img src="{{ t.author_avatar_url }}" alt="" class="avatar-img">
-                      {% else %}
-                        {{ t.author_initial }}
-                      {% endif %}
-                    </span>
-                    <span class="forum-author-name">{{ t.author_name }}</span>
-                    <span class="draft-badge forum-cat-badge">{{ t.category_name }}</span>
-                    {% if t.pinned %}<span class="draft-badge forum-badge-accent">Закреп</span>{% endif %}
-                    {% if t.locked %}<span class="draft-badge">Закрыта</span>{% endif %}
-                    <span class="chapter-meta forum-item-date">{{ t.updated_short }}</span>
-                  </div>
-
-                  <div class="forum-item-title">{{ t.title }}</div>
-                  {% if !t.snippet.is_empty() %}
-                    <div class="forum-item-snippet">{{ t.snippet }}</div>
+                <div class="forum-item-head">
+                  <span class="forum-avatar forum-avatar-sm" aria-hidden="true">
+                    {% if !t.author_avatar_url.is_empty() %}
+                      <img src="{{ t.author_avatar_url }}" alt="" class="avatar-img">
+                    {% else %}
+                      {{ t.author_initial }}
+                    {% endif %}
+                  </span>
+                  <span class="forum-author-name">{{ t.author_name }}</span>
+                  {% if !t.author_role_label.is_empty() %}
+                    <span class="forum-role-badge">{{ t.author_role_label }}</span>
                   {% endif %}
+                  <span class="forum-cat-chip">{{ t.category_name }}</span>
+                  {% if t.pinned %}<span class="forum-cat-chip is-accent">Закреп</span>{% endif %}
+                  {% if t.locked %}<span class="forum-cat-chip">Закрыта</span>{% endif %}
+                  <span class="chapter-meta forum-item-date">{{ t.updated_short }}</span>
+                </div>
 
-                  <div class="forum-item-foot">
-                    <span class="chapter-meta">Ответов: {{ t.reply_count }}</span>
+                <div class="forum-item-main">
+                  <div class="forum-item-text">
+                    <div class="forum-item-title">{{ t.title }}</div>
+                    {% if !t.snippet.is_empty() %}
+                      <div class="forum-item-snippet">{{ t.snippet }}</div>
+                    {% endif %}
                     {% if t.has_image %}
-                      <span class="forum-img-chip" title="Есть изображение">Фото</span>
+                      <span class="forum-img-chip" title="Есть изображение">
+                        <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                        <span>Фото</span>
+                      </span>
                     {% endif %}
                   </div>
+
+                  {% if t.has_image %}
+                    <div class="forum-item-media">
+                      <img src="{{ t.image_url }}" alt="" loading="lazy">
+                    </div>
+                  {% else %}
+                    <div class="forum-item-media is-placeholder" aria-hidden="true">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                      <span>{{ t.category_name }}</span>
+                    </div>
+                  {% endif %}
+                </div>
+
+                <div class="forum-item-foot">
+                  <button type="button" class="forum-stat forum-like-inline {% if t.is_liked %}is-active{% endif %}" data-forum-like-btn data-topic-id="{{ t.id }}" data-logged-in="{% if nav.is_logged_in %}1{% else %}0{% endif %}" aria-pressed="{% if t.is_liked %}true{% else %}false{% endif %}" title="Нравится">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+                    <span data-forum-like-count>{{ t.like_count }}</span>
+                  </button>
+                  <span class="forum-stat" title="Ответы">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span class="forum-stat-full">{{ t.replies_label }}</span>
+                    <span class="forum-stat-short">{{ t.reply_count }}</span>
+                  </span>
+                  <span class="forum-stat forum-stat-views" title="Просмотры">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                    <span>{{ t.views }}</span>
+                  </span>
+                  <button type="button" class="forum-stat forum-bookmark-inline {% if t.is_bookmarked %}is-active{% endif %}" data-forum-bookmark-btn data-topic-id="{{ t.id }}" data-logged-in="{% if nav.is_logged_in %}1{% else %}0{% endif %}" aria-pressed="{% if t.is_bookmarked %}true{% else %}false{% endif %}" title="В закладки">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                    <span class="forum-bm-label">{% if t.is_bookmarked %}Сохранено{% else %}Сохранить{% endif %}</span>
+                  </button>
+                  <span class="forum-list-count" title="Ответы">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                    <span>{{ t.reply_count }}</span>
+                  </span>
                 </div>
               </a>
             {% endfor %}
@@ -119,11 +209,11 @@
           {% if total_pages > 1 %}
             <div class="pagination-row">
               {% if page > 1 %}
-                <a href="/forum?page={{ page - 1 }}{% if !active_cat.is_empty() %}&cat={{ active_cat }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="btn-secondary">Назад</a>
+                <a href="/forum?page={{ page - 1 }}{% if !active_cat.is_empty() %}&cat={{ active_cat }}{% endif %}{% if active_sort != "new" %}&sort={{ active_sort }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="btn-secondary">Назад</a>
               {% endif %}
               <span class="chapter-meta">{{ page }} / {{ total_pages }}</span>
               {% if page < total_pages %}
-                <a href="/forum?page={{ page + 1 }}{% if !active_cat.is_empty() %}&cat={{ active_cat }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="btn-secondary">Далее</a>
+                <a href="/forum?page={{ page + 1 }}{% if !active_cat.is_empty() %}&cat={{ active_cat }}{% endif %}{% if active_sort != "new" %}&sort={{ active_sort }}{% endif %}{% if !search_q.is_empty() %}&q={{ search_q }}{% endif %}" class="btn-secondary">Далее</a>
               {% endif %}
             </div>
           {% endif %}
@@ -131,11 +221,19 @@
       </div>
     </div>
 
+    <div class="forum-splitter" id="forum-splitter" role="separator" aria-orientation="vertical" aria-label="Изменить ширину панелей" title="Перетащить (двойной клик — сброс)" hidden>
+      <span class="forum-splitter-grip" aria-hidden="true"></span>
+      <span class="forum-splitter-tip" aria-hidden="true">Перетащить</span>
+    </div>
+
     <aside class="forum-split-pane" id="forum-split-pane" aria-label="Выбранная тема" hidden>
       <div class="forum-split-bar">
-        <span class="chapter-meta">Просмотр темы</span>
+        <div class="forum-split-heading">
+          <span class="forum-pane-title">Просмотр темы</span>
+          <span class="forum-split-crumb" id="forum-split-crumb">{% if let Some(t) = initial_topic %}Форум › {{ t.category_name }} › {{ t.title }}{% endif %}</span>
+        </div>
         <div class="forum-split-bar-actions">
-          <a href="#" class="text-btn" id="forum-split-open-full" hidden>Страница</a>
+          <a href="#" class="text-btn" id="forum-split-open-full" hidden>Открыть отдельно</a>
           <button type="button" class="text-btn" id="forum-split-close">Закрыть</button>
         </div>
       </div>
