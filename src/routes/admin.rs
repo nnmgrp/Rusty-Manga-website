@@ -7,7 +7,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use serde::Deserialize;
 
-use crate::auth::{random_hex, verify_csrf_token, AuthUser, NavContext, OptionalUser};
+use crate::auth::{
+    random_hex, require_admin, verify_csrf_token, AuthUser, NavContext, OptionalUser,
+};
 use crate::db::{get_registration_mode, get_setting, set_setting, RegistrationMode};
 use crate::media::{self, RawUploadFile};
 use crate::models::{ChapterRow, SeriesRow};
@@ -29,14 +31,6 @@ pub struct AdminCsrfForm {
     pub translator: String,
     #[serde(default)]
     pub status: String,
-}
-
-fn require_admin(user: &Option<AuthUser>) -> Result<&AuthUser, Response> {
-    match user.as_ref() {
-        None => Err(Redirect::to("/login?next=/admin").into_response()),
-        Some(u) if u.is_admin() => Ok(u),
-        Some(_) => Err((StatusCode::FORBIDDEN, "Доступ только для администратора").into_response()),
-    }
 }
 
 fn forbidden_csrf() -> Response {
@@ -851,10 +845,26 @@ async fn handle_chapter_upload(
         return err_redir("Укажите корректный номер главы (например, 1 или 12.5)");
     };
 
+    let _upload_permit = match CHAPTER_UPLOAD_SEMAPHORE
+        .get_or_init(|| tokio::sync::Semaphore::new(2))
+        .try_acquire()
+    {
+        Ok(permit) => permit,
+        Err(_) => {
+            return err_redir(
+                "Сервер сейчас обрабатывает другие главы — повторите загрузку через минуту",
+            );
+        }
+    };
+
     let pages = if let Some(zip_bytes) = archive_bytes {
-        match media::extract_archive_images(&zip_bytes) {
-            Ok(list) => list,
-            Err(err) => return err_redir(&err),
+        match tokio::task::spawn_blocking(move || media::extract_archive_images(&zip_bytes)).await {
+            Ok(Ok(list)) => list,
+            Ok(Err(err)) => return err_redir(&err),
+            Err(err) => {
+                tracing::error!("Ошибка фоновой распаковки архива: {err}");
+                return err_redir("Не удалось распаковать архив");
+            }
         }
     } else {
         match media::prepare_uploaded_images(raw_images) {
@@ -1007,6 +1017,9 @@ pub async fn toggle_chapter_status(
     }
 }
 
+static CHAPTER_UPLOAD_SEMAPHORE: std::sync::OnceLock<tokio::sync::Semaphore> =
+    std::sync::OnceLock::new();
+
 pub async fn delete_chapter(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
@@ -1026,6 +1039,14 @@ pub async fn delete_chapter(
         .await
         .ok()
         .flatten();
+    let sample_page_path: Option<String> = sqlx::query_scalar(
+        "SELECT file_path FROM chapter_pages WHERE chapter_id = ? ORDER BY page_index ASC LIMIT 1",
+    )
+    .bind(chapter_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
 
     let _ = sqlx::query("DELETE FROM chapters WHERE id = ?")
         .bind(chapter_id)
@@ -1033,9 +1054,15 @@ pub async fn delete_chapter(
         .await;
 
     if let Some(sid) = series_id {
-        let dir = state
-            .media_dir
-            .join(format!("series/{sid}/ch-{chapter_id}"));
+        let prefix = format!("series/{sid}/ch-");
+        let dir_rel = sample_page_path
+            .as_deref()
+            .and_then(|fp| std::path::Path::new(fp).parent())
+            .and_then(|p| p.to_str())
+            .map(|s| s.replace('\\', "/"))
+            .filter(|s| s.starts_with(&prefix) && !s.contains(".."));
+        let target = dir_rel.unwrap_or_else(|| format!("series/{sid}/ch-{chapter_id}"));
+        let dir = state.media_dir.join(target);
         let _ = fs::remove_dir_all(dir);
     }
 

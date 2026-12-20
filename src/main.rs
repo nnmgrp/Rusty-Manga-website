@@ -42,6 +42,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // CLI-режимы:
     //   cargo run -- import <slug> <num> <folder> [title]
     //   cargo run -- set-role <username> <user|mod|admin>
+    //   cargo run -- reset-password <username> [new_password]
     //   cargo run -- rebuild-thumbs [--force]
     //   cargo run -- backup [output_path]
     //   cargo run -- check-media [--prune]
@@ -50,6 +51,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("import") => return cli::run_import(&pool, &cfg.media_dir, &args[1..]).await,
         Some("set-role") => {
             cli::run_set_role(&pool, &args[1..]).await?;
+            return Ok(());
+        }
+        Some("reset-password") => {
+            cli::run_reset_password(&pool, &args[1..]).await?;
             return Ok(());
         }
         Some("rebuild-thumbs") => {
@@ -192,7 +197,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .layer(DefaultBodyLimit::max(MAX_JSON_BYTES));
 
+    let cookie_secure = cfg.cookie_secure;
     let app = Router::new()
+        .route("/healthz", get(healthz))
         .route("/", get(routes::pages::catalog))
         .route("/robots.txt", get(routes::pages::robots_txt))
         .route("/feed.xml", get(routes::pages::atom_feed))
@@ -468,7 +475,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .fallback(routes::pages::not_found_fallback)
         .with_state(state)
         .layer(middleware::from_fn(mrv_cache_headers))
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn(move |req, next| {
+            security_headers(req, next, cookie_secure)
+        }))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http());
 
@@ -481,8 +490,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+async fn healthz(axum::extract::State(state): axum::extract::State<AppState>) -> Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    match sqlx::query_scalar::<_, i64>("SELECT 1")
+        .fetch_one(&state.pool)
+        .await
+    {
+        Ok(_) => (StatusCode::OK, "ok").into_response(),
+        Err(err) => {
+            tracing::error!("healthz: ошибка БД: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "db_error").into_response()
+        }
+    }
+}
+
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+    tracing::info!("Получен сигнал завершения — остановка сервера...");
 }
 
 fn is_loopback_bind(bind: &str) -> bool {
@@ -497,7 +527,7 @@ fn is_loopback_bind(bind: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
-async fn security_headers(req: Request, next: Next) -> Response {
+async fn security_headers(req: Request, next: Next, cookie_secure: bool) -> Response {
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
     headers.insert(
@@ -512,6 +542,19 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::X_FRAME_OPTIONS,
         HeaderValue::from_static("SAMEORIGIN"),
     );
+    // Базовая безопасная CSP (не ломает инлайн-скрипты и WASM-читалку; script-src ужесточим после выноса инлайна).
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "base-uri 'self'; form-action 'self'; frame-ancestors 'self'; object-src 'none'; img-src 'self' data: blob:",
+        ),
+    );
+    if cookie_secure {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
     res
 }
 

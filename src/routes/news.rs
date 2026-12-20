@@ -6,7 +6,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-use crate::auth::{verify_csrf_token, AuthUser, NavContext, OptionalUser};
+use crate::auth::{require_admin, verify_csrf_token, NavContext, OptionalUser};
 use crate::db::{get_setting, set_setting};
 use crate::markdown::render_markdown;
 use crate::routes::admin::url_encode;
@@ -16,14 +16,6 @@ const MAX_ABOUT_CHARS: usize = 2000;
 const MAX_TITLE_CHARS: usize = 140;
 const MAX_BODY_CHARS: usize = 2000;
 const MAX_PREVIEW_CHARS: usize = 8000;
-
-fn require_admin(user: &Option<AuthUser>) -> Result<&AuthUser, Response> {
-    match user.as_ref() {
-        None => Err(Redirect::to("/login?next=/admin").into_response()),
-        Some(u) if u.is_admin() => Ok(u),
-        Some(_) => Err((StatusCode::FORBIDDEN, "Доступ только для администратора").into_response()),
-    }
-}
 
 #[derive(Deserialize, Default)]
 pub struct NewsQuery {
@@ -421,6 +413,7 @@ pub async fn delete_announcement(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::AuthUser;
     use axum::http::HeaderValue;
 
     async fn test_state_and_admin() -> (AppState, AuthUser) {

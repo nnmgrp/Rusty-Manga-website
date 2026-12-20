@@ -538,12 +538,31 @@ fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
     &digits[first_non_zero..]
 }
 
+const MAX_ARCHIVE_PAGES: usize = 400;
+const MAX_ARCHIVE_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_ARCHIVE_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
 pub fn extract_archive_images(archive_bytes: &[u8]) -> Result<Vec<RawUploadFile>, String> {
+    extract_archive_images_with_limits(
+        archive_bytes,
+        MAX_ARCHIVE_PAGES,
+        MAX_ARCHIVE_ENTRY_BYTES,
+        MAX_ARCHIVE_TOTAL_BYTES,
+    )
+}
+
+fn extract_archive_images_with_limits(
+    archive_bytes: &[u8],
+    max_pages: usize,
+    max_entry_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<Vec<RawUploadFile>, String> {
     let mut archive = ZipArchive::new(Cursor::new(archive_bytes))
         .map_err(|e| format!("Не удалось открыть ZIP/CBZ архив: {e}"))?;
     let mut out = Vec::new();
+    let mut total_bytes: u64 = 0;
     for i in 0..archive.len() {
-        let mut entry = archive
+        let entry = archive
             .by_index(i)
             .map_err(|e| format!("Ошибка чтения файла #{i} из архива: {e}"))?;
         if entry.is_dir() {
@@ -556,10 +575,25 @@ pub fn extract_archive_images(archive_bytes: &[u8]) -> Result<Vec<RawUploadFile>
         if is_junk || allowed_image_ext(&name).is_none() {
             continue;
         }
+        if out.len() >= max_pages {
+            return Err(format!(
+                "В архиве слишком много страниц (лимит: {max_pages})"
+            ));
+        }
         let mut bytes = Vec::with_capacity(entry.size().min(16 * 1024 * 1024) as usize);
         entry
+            .take(max_entry_bytes + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| format!("Ошибка распаковки {name}: {e}"))?;
+        if bytes.len() as u64 > max_entry_bytes {
+            return Err(format!(
+                "Файл {name} превышает лимит распакованного размера"
+            ));
+        }
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        if total_bytes > max_total_bytes {
+            return Err("Суммарный распакованный размер архива превышает лимит".to_string());
+        }
         if !bytes.is_empty() {
             out.push(RawUploadFile { name, bytes });
         }
@@ -677,7 +711,8 @@ pub async fn create_chapter_with_pages_for_team(
     .await
     .map_err(|e| format!("Не удалось создать главу в БД: {e}"))?;
 
-    let chapter_rel_dir = format!("series/{series_id}/ch-{chapter_id}");
+    let dir_suffix = crate::auth::random_hex(8);
+    let chapter_rel_dir = format!("series/{series_id}/ch-{chapter_id}-{dir_suffix}");
     let chapter_abs_dir = media_dir.join(&chapter_rel_dir);
     if let Err(err) = fs::create_dir_all(&chapter_abs_dir) {
         let _ = tx.rollback().await;
@@ -1034,5 +1069,37 @@ mod tests {
             ),
             (750, 0, 250)
         );
+    }
+
+    #[test]
+    fn extract_archive_images_enforces_page_and_size_limits() {
+        use std::io::Write;
+        let make_zip = |files: &[(&str, &[u8])]| -> Vec<u8> {
+            let mut buf = Cursor::new(Vec::new());
+            {
+                let mut zip = zip::ZipWriter::new(&mut buf);
+                let opts = zip::write::SimpleFileOptions::default();
+                for (name, data) in files {
+                    zip.start_file(*name, opts).expect("start file");
+                    zip.write_all(data).expect("write data");
+                }
+                zip.finish().expect("finish zip");
+            }
+            buf.into_inner()
+        };
+
+        let ok_zip = make_zip(&[("2.webp", b"abcd"), ("1.webp", b"efgh")]);
+        let files = extract_archive_images_with_limits(&ok_zip, 2, 10, 10).expect("within limits");
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].name, "1.webp");
+
+        let too_many = extract_archive_images_with_limits(&ok_zip, 1, 10, 10);
+        assert!(too_many.is_err());
+
+        let too_big_entry = make_zip(&[("1.webp", b"0123456789X")]);
+        assert!(extract_archive_images_with_limits(&too_big_entry, 5, 10, 100).is_err());
+
+        let too_big_total = extract_archive_images_with_limits(&ok_zip, 5, 10, 7);
+        assert!(too_big_total.is_err());
     }
 }

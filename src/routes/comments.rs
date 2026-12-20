@@ -550,6 +550,14 @@ pub async fn create_comment(
         parent_author_id = p_author;
     }
 
+    if !state.rate_limiter.allow_comment(user.id) {
+        return api_err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Слишком много комментариев подряд. Подождите немного.",
+        );
+    }
+
     let inserted: Result<(i64, String, String), _> = sqlx::query_as(
         "INSERT INTO comments (chapter_id, parent_id, author_id, text, page)
          VALUES (?, ?, ?, ?, ?)

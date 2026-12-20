@@ -30,6 +30,10 @@ pub const PASSWORD_CHANGE_LIMIT: usize = 5;
 pub const PASSWORD_CHANGE_WINDOW: Duration = Duration::from_secs(15 * 60);
 pub const FORUM_POST_LIMIT: usize = 15;
 pub const FORUM_POST_WINDOW: Duration = Duration::from_secs(5 * 60);
+pub const COMMENT_POST_LIMIT: usize = 20;
+pub const COMMENT_POST_WINDOW: Duration = Duration::from_secs(5 * 60);
+pub const COMMENT_BURST_LIMIT: usize = 5;
+pub const COMMENT_BURST_WINDOW: Duration = Duration::from_secs(30);
 const RATE_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +145,25 @@ impl AuthRateLimiter {
             return false;
         }
         state.record(key, FORUM_POST_WINDOW, now);
+        true
+    }
+
+    pub fn allow_comment(&self, user_id: i64) -> bool {
+        let now = Instant::now();
+        let key = format!("comment:user:{user_id}");
+        let burst_key = format!("comment:burst:{user_id}");
+
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.maybe_prune(now);
+
+        if state.count_active(&burst_key, COMMENT_BURST_WINDOW, now) >= COMMENT_BURST_LIMIT {
+            return false;
+        }
+        if state.count_active(&key, COMMENT_POST_WINDOW, now) >= COMMENT_POST_LIMIT {
+            return false;
+        }
+        state.record(burst_key, COMMENT_BURST_WINDOW, now);
+        state.record(key, COMMENT_POST_WINDOW, now);
         true
     }
 }
@@ -370,6 +393,16 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
+pub fn require_admin(user: &Option<AuthUser>) -> Result<&AuthUser, axum::response::Response> {
+    use axum::http::StatusCode;
+    use axum::response::{IntoResponse, Redirect};
+    match user.as_ref() {
+        None => Err(Redirect::to("/login?next=/admin").into_response()),
+        Some(u) if u.is_admin() => Ok(u),
+        Some(_) => Err((StatusCode::FORBIDDEN, "Доступ только для администратора").into_response()),
+    }
+}
+
 pub fn random_hex(num_bytes: usize) -> String {
     let mut buf = vec![0u8; num_bytes];
     rand::rngs::OsRng.fill_bytes(&mut buf);
@@ -529,4 +562,20 @@ pub fn safe_next_path(raw: &str) -> &str {
 
 pub fn set_cookie_header_name() -> axum::http::HeaderName {
     SET_COOKIE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allow_comment_enforces_burst_limit() {
+        let limiter = AuthRateLimiter::default();
+        for _ in 0..COMMENT_BURST_LIMIT {
+            assert!(limiter.allow_comment(42));
+        }
+        // Next comment within 30s burst window is blocked for user 42 only.
+        assert!(!limiter.allow_comment(42));
+        assert!(limiter.allow_comment(99));
+    }
 }

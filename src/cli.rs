@@ -98,6 +98,51 @@ pub async fn run_set_role(
     Ok(())
 }
 
+pub async fn run_reset_password(
+    pool: &SqlitePool,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    if args.is_empty() {
+        eprintln!("Использование:\n  cargo run -- reset-password <username> [new_password]");
+        std::process::exit(2);
+    }
+    let username = args[0].trim();
+    let generated = args.len() < 2;
+    let new_password = if generated {
+        crate::auth::random_hex(8)
+    } else {
+        args[1].clone()
+    };
+    let pw_len = new_password.chars().count();
+    if !(6..=128).contains(&pw_len) {
+        return Err("Пароль должен быть от 6 до 128 символов".into());
+    }
+    let user_id: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM users WHERE LOWER(username) = LOWER(?)")
+            .bind(username)
+            .fetch_optional(pool)
+            .await?;
+    let Some(user_id) = user_id else {
+        return Err(format!("Пользователь '{username}' не найден").into());
+    };
+    let hash = crate::auth::hash_password(&new_password)?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(&hash)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    let revoked = sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(user_id)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    println!("Пароль пользователя '{username}' обновлён. Сброшено сессий: {revoked}.");
+    if generated {
+        println!("Временный пароль: {new_password}");
+    }
+    Ok(())
+}
+
 pub async fn run_rebuild_thumbs(
     pool: &SqlitePool,
     media_dir: &Path,

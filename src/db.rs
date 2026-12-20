@@ -65,14 +65,25 @@ impl RegistrationMode {
     }
 }
 
-pub async fn get_setting(pool: &SqlitePool, key: &str, default: &str) -> String {
+pub async fn get_setting_strict(
+    pool: &SqlitePool,
+    key: &str,
+) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar::<_, String>("SELECT value FROM site_settings WHERE key = ?")
         .bind(key)
         .fetch_optional(pool)
         .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| default.to_string())
+}
+
+pub async fn get_setting(pool: &SqlitePool, key: &str, default: &str) -> String {
+    match get_setting_strict(pool, key).await {
+        Ok(Some(val)) => val,
+        Ok(None) => default.to_string(),
+        Err(err) => {
+            tracing::error!("Ошибка чтения настройки '{key}' из БД: {err}");
+            default.to_string()
+        }
+    }
 }
 
 pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), sqlx::Error> {
@@ -88,6 +99,13 @@ pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<()
 }
 
 pub async fn get_registration_mode(pool: &SqlitePool) -> RegistrationMode {
-    let raw = get_setting(pool, "registration_mode", "open").await;
-    RegistrationMode::parse(&raw)
+    match get_setting_strict(pool, "registration_mode").await {
+        Ok(Some(raw)) => RegistrationMode::parse(&raw),
+        Ok(None) => RegistrationMode::Open,
+        Err(err) => {
+            // Fail-closed: при сбое БД не открываем свободную регистрацию.
+            tracing::error!("Ошибка чтения registration_mode (fail-closed -> closed): {err}");
+            RegistrationMode::Closed
+        }
+    }
 }

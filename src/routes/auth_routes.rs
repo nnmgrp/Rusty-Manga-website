@@ -259,7 +259,8 @@ pub async fn register_submit(
         )
         .await;
     }
-    if form.password.chars().count() < 6 {
+    let pw_len = form.password.chars().count();
+    if !(6..=128).contains(&pw_len) {
         return render_auth_status_with_invite(
             &state,
             StatusCode::BAD_REQUEST,
@@ -267,7 +268,7 @@ pub async fn register_submit(
             &next,
             &username,
             &invite_code,
-            "Пароль должен быть не короче 6 символов",
+            "Пароль должен быть от 6 до 128 символов",
             "",
         )
         .await;
@@ -629,13 +630,14 @@ pub async fn change_password_submit(
         )
         .await;
     }
-    if form.new_password.chars().count() < 6 {
+    let new_pw_len = form.new_password.chars().count();
+    if !(6..=128).contains(&new_pw_len) {
         return render_account(
             &state,
             &user,
             StatusCode::BAD_REQUEST,
             "",
-            "Новый пароль должен быть не короче 6 символов",
+            "Новый пароль должен быть от 6 до 128 символов",
         )
         .await;
     }

@@ -41,11 +41,9 @@ pub async fn chapter_manifest(
         Ok(Some(ch)) => ch,
         Ok(None) => return (StatusCode::NOT_FOUND, "Глава не найдена").into_response(),
         Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Ошибка БД: {err}"),
-            )
-                .into_response()
+            tracing::error!("reader_api: ошибка БД: {err}");
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Внутренняя ошибка сервера")
+                .into_response();
         }
     };
 
@@ -61,15 +59,16 @@ pub async fn chapter_manifest(
         Ok(Some(s)) => s,
         Ok(None) => return (StatusCode::NOT_FOUND, "Серия не найдена").into_response(),
         Err(err) => {
+            tracing::error!("reader_api: ошибка БД: {err}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Ошибка БД: {err}"),
+                "Внутренняя ошибка сервера",
             )
-                .into_response()
+                .into_response();
         }
     };
 
-    let page_rows = sqlx::query_as::<_, PageRow>(
+    let page_rows = match sqlx::query_as::<_, PageRow>(
         "SELECT page_index, file_path, width, height
          FROM chapter_pages
          WHERE chapter_id = ?
@@ -78,7 +77,20 @@ pub async fn chapter_manifest(
     .bind(chapter.id)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
+    {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(
+                "chapter_manifest: ошибка чтения страниц главы {}: {err}",
+                chapter.id
+            );
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Внутренняя ошибка сервера",
+            )
+                .into_response();
+        }
+    };
 
     let pages = page_rows
         .into_iter()
@@ -156,11 +168,12 @@ pub async fn series_chapters(
         Ok(Some(s)) => s,
         Ok(None) => return (StatusCode::NOT_FOUND, "Серия не найдена").into_response(),
         Err(err) => {
+            tracing::error!("reader_api: ошибка БД: {err}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Ошибка БД: {err}"),
+                "Внутренняя ошибка сервера",
             )
-                .into_response()
+                .into_response();
         }
     };
 
