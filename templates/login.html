@@ -18,23 +18,39 @@
       {% if is_first_user %}
         <div class="notice ok">Это первый аккаунт на сайте — после регистрации он автоматически получит роль администратора.</div>
       {% endif %}
+      {% if !notice_ok.is_empty() %}
+        <div class="notice ok">{{ notice_ok }}</div>
+      {% endif %}
       {% if !error.is_empty() %}
         <div class="notice err">{{ error }}</div>
       {% endif %}
 
       {% if mode == "register" %}
-        <form method="post" action="/register" class="admin-form">
-          <input type="hidden" name="next" value="{{ next }}">
-          <label class="field">
-            <span>Имя пользователя</span>
-            <input type="text" name="username" value="{{ username_val }}" required minlength="2" maxlength="32" autocomplete="username" placeholder="от 2 до 32 символов">
-          </label>
-          <label class="field">
-            <span>Пароль</span>
-            <input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="не короче 6 символов">
-          </label>
-          <button type="submit" class="btn-primary">Зарегистрироваться</button>
-        </form>
+        {% if !is_first_user && registration_mode == "closed" %}
+          <div class="notice err">Регистрация новых аккаунтов сейчас закрыта администратором.</div>
+        {% else %}
+          {% if !is_first_user && registration_mode == "approval" %}
+            <p class="auth-hint" style="text-align:left;margin:0 0 12px">После регистрации аккаунт должен подтвердить модератор.</p>
+          {% endif %}
+          <form method="post" action="/register" class="admin-form">
+            <input type="hidden" name="next" value="{{ next }}">
+            <label class="field">
+              <span>Имя пользователя</span>
+              <input type="text" name="username" value="{{ username_val }}" required minlength="2" maxlength="32" autocomplete="username" placeholder="от 2 до 32 символов">
+            </label>
+            <label class="field">
+              <span>Пароль</span>
+              <input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="не короче 6 символов">
+            </label>
+            {% if !is_first_user && registration_mode == "invite" %}
+              <label class="field">
+                <span>Инвайт-код *</span>
+                <input type="text" name="invite_code" value="{{ invite_val }}" required autocomplete="off" placeholder="XXXX-XXXX">
+              </label>
+            {% endif %}
+            <button type="submit" class="btn-primary">Зарегистрироваться</button>
+          </form>
+        {% endif %}
       {% else %}
         <form method="post" action="/login" class="admin-form">
           <input type="hidden" name="next" value="{{ next }}">

@@ -1030,6 +1030,7 @@ mod tests {
             avatar_url: String::new(),
             muted_until: None,
             banned_at: None,
+            approved_at: Some("2026-01-01T00:00:00Z".to_string()),
             csrf_token: "test-csrf".to_string(),
             unread_notifications: 0,
         }

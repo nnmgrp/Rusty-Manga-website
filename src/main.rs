@@ -217,6 +217,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/admin", get(routes::admin::admin_page))
         .route(
+            "/admin/settings/registration",
+            post(routes::admin::update_registration_settings),
+        )
+        .route("/admin/invites", post(routes::admin::create_invite))
+        .route(
+            "/admin/invites/{code}/revoke",
+            post(routes::admin::revoke_invite),
+        )
+        .route(
             "/admin/recompress-pages",
             post(routes::admin::recompress_pages),
         )
@@ -267,6 +276,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/mod/users/{id}/unban",
             post(routes::moderation::unban_user),
+        )
+        .route(
+            "/mod/users/{id}/approve",
+            post(routes::moderation::approve_user),
+        )
+        .route(
+            "/mod/users/{id}/reject",
+            post(routes::moderation::reject_user),
         )
         .route("/mod/log", get(routes::moderation::log_page))
         .merge(upload_routes)

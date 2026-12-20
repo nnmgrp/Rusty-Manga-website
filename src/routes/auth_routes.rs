@@ -13,6 +13,7 @@ use crate::auth::{
     safe_next_path, session_policy, set_cookie_header_name, verify_csrf_token, verify_password,
     AuthUser, NavContext, OptionalUser,
 };
+use crate::db::{get_registration_mode, RegistrationMode};
 use crate::routes::{AppState, HtmlTemplate};
 
 #[derive(Deserialize, Default)]
@@ -30,7 +31,10 @@ struct LoginTemplate {
     mode: &'static str,
     next: String,
     error: String,
+    notice_ok: String,
     username_val: String,
+    invite_val: String,
+    registration_mode: &'static str,
     is_first_user: bool,
 }
 
@@ -46,6 +50,7 @@ pub async fn login_page(
         .fetch_one(&state.pool)
         .await
         .unwrap_or(0);
+    let reg_mode = get_registration_mode(&state.pool).await;
     let mode = if q.tab == "register" || total_users == 0 {
         "register"
     } else {
@@ -56,7 +61,10 @@ pub async fn login_page(
         mode,
         next: safe_next_path(&q.next).to_string(),
         error: String::new(),
+        notice_ok: String::new(),
         username_val: String::new(),
+        invite_val: String::new(),
+        registration_mode: reg_mode.as_str(),
         is_first_user: total_users == 0,
     })
     .into_response()
@@ -133,8 +141,8 @@ pub async fn login_submit(
     }
 
     let remember = is_remember_checked(form.remember.as_deref());
-    let row = sqlx::query_as::<_, (i64, String, String, Option<String>)>(
-        "SELECT id, password_hash, role, banned_at FROM users WHERE LOWER(username) = LOWER(?)",
+    let row = sqlx::query_as::<_, (i64, String, String, Option<String>, Option<String>)>(
+        "SELECT id, password_hash, role, banned_at, approved_at FROM users WHERE LOWER(username) = LOWER(?)",
     )
     .bind(&username)
     .fetch_optional(&state.pool)
@@ -142,7 +150,7 @@ pub async fn login_submit(
     .ok()
     .flatten();
 
-    let Some((user_id, password_hash, role, banned_at)) = row else {
+    let Some((user_id, password_hash, role, banned_at, approved_at)) = row else {
         let password = form.password;
         let _ = tokio::task::spawn_blocking(move || {
             let _ = verify_password(&password, dummy_password_hash());
@@ -177,6 +185,16 @@ pub async fn login_submit(
     if banned_at.is_some() {
         return render_auth_error(&state, "login", &next, &username, "Аккаунт заблокирован").await;
     }
+    if approved_at.is_none() {
+        return render_auth_error(
+            &state,
+            "login",
+            &next,
+            &username,
+            "Аккаунт ожидает подтверждения модератором",
+        )
+        .await;
+    }
 
     let policy = session_policy(&role, remember);
     let Ok((raw_token, _)) = create_session(&state.pool, user_id, policy.ttl_secs).await else {
@@ -199,6 +217,8 @@ pub struct RegisterForm {
     pub username: String,
     pub password: String,
     #[serde(default)]
+    pub invite_code: String,
+    #[serde(default)]
     pub next: String,
 }
 
@@ -209,37 +229,46 @@ pub async fn register_submit(
     Form(form): Form<RegisterForm>,
 ) -> Response {
     let username = form.username.trim().to_string();
+    let invite_code = form.invite_code.trim().to_uppercase();
     let next = safe_next_path(&form.next).to_string();
     let ip = client_ip(&headers, ext.as_ref(), state.trust_proxy);
     if !state.rate_limiter.allow_register(&ip) {
-        return render_auth_status(
+        return render_auth_status_with_invite(
             &state,
             StatusCode::TOO_MANY_REQUESTS,
             "register",
             &next,
             &username,
+            &invite_code,
             "Слишком много попыток, попробуйте через несколько минут",
+            "",
         )
         .await;
     }
 
     if username.chars().count() < 2 || username.chars().count() > 32 {
-        return render_auth_error(
+        return render_auth_status_with_invite(
             &state,
+            StatusCode::BAD_REQUEST,
             "register",
             &next,
             &username,
+            &invite_code,
             "Имя пользователя должно быть от 2 до 32 символов",
+            "",
         )
         .await;
     }
     if form.password.chars().count() < 6 {
-        return render_auth_error(
+        return render_auth_status_with_invite(
             &state,
+            StatusCode::BAD_REQUEST,
             "register",
             &next,
             &username,
+            &invite_code,
             "Пароль должен быть не короче 6 символов",
+            "",
         )
         .await;
     }
@@ -247,14 +276,29 @@ pub async fn register_submit(
     let password = form.password;
     let password_hash = match tokio::task::spawn_blocking(move || hash_password(&password)).await {
         Ok(Ok(h)) => h,
-        Ok(Err(err)) => return render_auth_error(&state, "register", &next, &username, &err).await,
-        Err(_) => {
-            return render_auth_error(
+        Ok(Err(err)) => {
+            return render_auth_status_with_invite(
                 &state,
+                StatusCode::BAD_REQUEST,
                 "register",
                 &next,
                 &username,
+                &invite_code,
+                &err,
+                "",
+            )
+            .await
+        }
+        Err(_) => {
+            return render_auth_status_with_invite(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "register",
+                &next,
+                &username,
+                &invite_code,
                 "Ошибка хеширования пароля",
+                "",
             )
             .await
         }
@@ -271,45 +315,159 @@ pub async fn register_submit(
             .unwrap_or(0);
     if exists > 0 {
         let _ = tx.rollback().await;
-        return render_auth_error(
+        return render_auth_status_with_invite(
             &state,
+            StatusCode::BAD_REQUEST,
             "register",
             &next,
             &username,
+            &invite_code,
             "Пользователь с таким именем уже существует",
+            "",
         )
         .await;
     }
 
-    // Первый зарегистрированный аккаунт автоматически становится администратором.
+    // Первый зарегистрированный аккаунт автоматически становится администратором и сразу подтверждён.
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
         .fetch_one(&mut *tx)
         .await
         .unwrap_or(0);
-    let role = if total == 0 { "admin" } else { "user" };
+    let is_first = total == 0;
+    let role = if is_first { "admin" } else { "user" };
 
-    let user_id: Result<i64, _> = sqlx::query_scalar(
-        "INSERT INTO users (username, password_hash, role) VALUES (?, ?, ?) RETURNING id",
-    )
-    .bind(&username)
-    .bind(&password_hash)
-    .bind(role)
-    .fetch_one(&mut *tx)
-    .await;
+    let reg_mode = if is_first {
+        RegistrationMode::Open
+    } else {
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'registration_mode'")
+                .fetch_optional(&mut *tx)
+                .await
+                .ok()
+                .flatten();
+        RegistrationMode::parse(raw.as_deref().unwrap_or("open"))
+    };
+
+    let mut auto_approve = true;
+    if !is_first {
+        match reg_mode {
+            RegistrationMode::Closed => {
+                let _ = tx.rollback().await;
+                return render_auth_status_with_invite(
+                    &state,
+                    StatusCode::FORBIDDEN,
+                    "register",
+                    &next,
+                    &username,
+                    &invite_code,
+                    "Регистрация сейчас закрыта",
+                    "",
+                )
+                .await;
+            }
+            RegistrationMode::Approval => {
+                auto_approve = false;
+            }
+            RegistrationMode::Invite => {
+                if invite_code.is_empty() {
+                    let _ = tx.rollback().await;
+                    return render_auth_status_with_invite(
+                        &state,
+                        StatusCode::BAD_REQUEST,
+                        "register",
+                        &next,
+                        &username,
+                        &invite_code,
+                        "Для регистрации нужен инвайт-код",
+                        "",
+                    )
+                    .await;
+                }
+                let updated = sqlx::query(
+                    "UPDATE invite_codes
+                     SET uses = uses + 1
+                     WHERE UPPER(code) = UPPER(?)
+                       AND revoked_at IS NULL
+                       AND uses < max_uses
+                       AND (expires_at IS NULL OR expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
+                )
+                .bind(&invite_code)
+                .execute(&mut *tx)
+                .await;
+                let rows = updated.map(|r| r.rows_affected()).unwrap_or(0);
+                if rows == 0 {
+                    let _ = tx.rollback().await;
+                    return render_auth_status_with_invite(
+                        &state,
+                        StatusCode::BAD_REQUEST,
+                        "register",
+                        &next,
+                        &username,
+                        &invite_code,
+                        "Инвайт-код недействителен, отозван или исчерпан",
+                        "",
+                    )
+                    .await;
+                }
+            }
+            RegistrationMode::Open => {}
+        }
+    }
+
+    let user_id: Result<i64, _> = if auto_approve {
+        sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role, approved_at)
+             VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+             RETURNING id",
+        )
+        .bind(&username)
+        .bind(&password_hash)
+        .bind(role)
+        .fetch_one(&mut *tx)
+        .await
+    } else {
+        sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role, approved_at)
+             VALUES (?, ?, ?, NULL)
+             RETURNING id",
+        )
+        .bind(&username)
+        .bind(&password_hash)
+        .bind(role)
+        .fetch_one(&mut *tx)
+        .await
+    };
 
     let Ok(user_id) = user_id else {
         let _ = tx.rollback().await;
-        return render_auth_error(
+        return render_auth_status_with_invite(
             &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
             "register",
             &next,
             &username,
+            &invite_code,
             "Не удалось создать пользователя",
+            "",
         )
         .await;
     };
     if tx.commit().await.is_err() {
         return (StatusCode::INTERNAL_SERVER_ERROR, "Ошибка фиксации БД").into_response();
+    }
+
+    if !auto_approve {
+        return render_auth_status_with_invite(
+            &state,
+            StatusCode::OK,
+            "login",
+            &next,
+            &username,
+            "",
+            "",
+            "Аккаунт создан и ожидает подтверждения модератором.",
+        )
+        .await;
     }
 
     let policy = session_policy(role, false);
@@ -611,10 +769,25 @@ async fn render_auth_status(
     username: &str,
     error: &str,
 ) -> Response {
+    render_auth_status_with_invite(state, status, mode, next, username, "", error, "").await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn render_auth_status_with_invite(
+    state: &AppState,
+    status: StatusCode,
+    mode: &'static str,
+    next: &str,
+    username: &str,
+    invite_val: &str,
+    error: &str,
+    notice_ok: &str,
+) -> Response {
     let total_users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
         .fetch_one(&state.pool)
         .await
         .unwrap_or(0);
+    let reg_mode = get_registration_mode(&state.pool).await;
     (
         status,
         HtmlTemplate(LoginTemplate {
@@ -622,7 +795,10 @@ async fn render_auth_status(
             mode,
             next: next.to_string(),
             error: error.to_string(),
+            notice_ok: notice_ok.to_string(),
             username_val: username.to_string(),
+            invite_val: invite_val.to_string(),
+            registration_mode: reg_mode.as_str(),
             is_first_user: total_users == 0,
         }),
     )
@@ -655,7 +831,8 @@ mod tests {
             (3, "boss", "admin"),
         ] {
             sqlx::query(
-                "INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, ?, ?)",
+                "INSERT INTO users (id, username, password_hash, role, approved_at)
+                 VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
             )
             .bind(id)
             .bind(name)
@@ -684,6 +861,140 @@ mod tests {
         .fetch_one(&state.pool)
         .await
         .expect("fetch expires_at")
+    }
+
+    #[tokio::test]
+    async fn registration_modes_invite_approval_and_closed_work() {
+        let state = test_state_with_users().await;
+        let ip1: SocketAddr = "10.0.1.1:4000".parse().unwrap();
+        let ip2: SocketAddr = "10.0.1.2:4000".parse().unwrap();
+        let ip3: SocketAddr = "10.0.1.3:4000".parse().unwrap();
+        let ip4: SocketAddr = "10.0.1.4:4000".parse().unwrap();
+
+        // 1. closed: блокирует регистрацию.
+        crate::db::set_setting(&state.pool, "registration_mode", "closed")
+            .await
+            .unwrap();
+        let closed_res = register_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip1))),
+            Form(RegisterForm {
+                username: "closeduser".to_string(),
+                password: "password123".to_string(),
+                invite_code: String::new(),
+                next: "/".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(closed_res.status(), StatusCode::FORBIDDEN);
+
+        // 2. invite: требует валидный одноразовый код и сжигает его.
+        crate::db::set_setting(&state.pool, "registration_mode", "invite")
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO invite_codes (code, max_uses) VALUES ('TEST-1234', 1)")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let no_code = register_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip2))),
+            Form(RegisterForm {
+                username: "invuser1".to_string(),
+                password: "password123".to_string(),
+                invite_code: String::new(),
+                next: "/".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(no_code.status(), StatusCode::BAD_REQUEST);
+
+        let ok_code = register_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip2))),
+            Form(RegisterForm {
+                username: "invuser1".to_string(),
+                password: "password123".to_string(),
+                invite_code: "test-1234".to_string(),
+                next: "/".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(ok_code.status(), StatusCode::SEE_OTHER);
+
+        let reused = register_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip3))),
+            Form(RegisterForm {
+                username: "invuser2".to_string(),
+                password: "password123".to_string(),
+                invite_code: "TEST-1234".to_string(),
+                next: "/".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(reused.status(), StatusCode::BAD_REQUEST);
+
+        // 3. approval: создаёт pending аккаунт без входа, после одобрения вход разрешён.
+        crate::db::set_setting(&state.pool, "registration_mode", "approval")
+            .await
+            .unwrap();
+        let pending_res = register_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip4))),
+            Form(RegisterForm {
+                username: "pendinguser".to_string(),
+                password: "password123".to_string(),
+                invite_code: String::new(),
+                next: "/".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(pending_res.status(), StatusCode::OK);
+        assert!(pending_res
+            .headers()
+            .get(set_cookie_header_name())
+            .is_none());
+
+        let blocked_login = login_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip4))),
+            Form(LoginForm {
+                username: "pendinguser".to_string(),
+                password: "password123".to_string(),
+                next: "/".to_string(),
+                remember: None,
+            }),
+        )
+        .await;
+        assert_eq!(blocked_login.status(), StatusCode::BAD_REQUEST);
+
+        sqlx::query(
+            "UPDATE users SET approved_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+             WHERE username = 'pendinguser'",
+        )
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let ok_login = login_submit(
+            State(state.clone()),
+            HeaderMap::new(),
+            Some(Extension(ConnectInfo(ip4))),
+            Form(LoginForm {
+                username: "pendinguser".to_string(),
+                password: "password123".to_string(),
+                next: "/".to_string(),
+                remember: None,
+            }),
+        )
+        .await;
+        assert_eq!(ok_login.status(), StatusCode::SEE_OTHER);
     }
 
     #[tokio::test]
@@ -916,6 +1227,7 @@ mod tests {
             avatar_url: String::new(),
             muted_until: None,
             banned_at: None,
+            approved_at: Some("2026-01-01T00:00:00Z".to_string()),
             csrf_token: csrf.clone(),
             unread_notifications: 0,
         };
@@ -1024,6 +1336,7 @@ mod tests {
             avatar_url: String::new(),
             muted_until: None,
             banned_at: None,
+            approved_at: Some("2026-01-01T00:00:00Z".to_string()),
             csrf_token: csrf.clone(),
             unread_notifications: 0,
         };

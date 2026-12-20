@@ -7,7 +7,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use serde::Deserialize;
 
-use crate::auth::{verify_csrf_token, AuthUser, NavContext, OptionalUser};
+use crate::auth::{random_hex, verify_csrf_token, AuthUser, NavContext, OptionalUser};
+use crate::db::{get_registration_mode, set_setting, RegistrationMode};
 use crate::media::{self, RawUploadFile};
 use crate::models::{ChapterRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
@@ -84,6 +85,48 @@ pub struct AdminSeriesView {
     pub chapters: Vec<AdminChapterView>,
 }
 
+#[derive(Deserialize)]
+pub struct RegistrationSettingsForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub registration_mode: String,
+}
+
+#[derive(Deserialize)]
+pub struct CreateInviteForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub max_uses: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub custom_code: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct InviteRow {
+    pub code: String,
+    pub max_uses: i64,
+    pub uses: i64,
+    pub note: String,
+    pub revoked_at: Option<String>,
+    pub created_at: String,
+}
+
+impl InviteRow {
+    pub fn is_revoked(&self) -> bool {
+        self.revoked_at.is_some()
+    }
+    pub fn is_exhausted(&self) -> bool {
+        self.uses >= self.max_uses
+    }
+    pub fn created_short(&self) -> &str {
+        self.created_at.get(0..10).unwrap_or(&self.created_at)
+    }
+}
+
 #[derive(Template)]
 #[template(path = "admin.html")]
 struct AdminTemplate {
@@ -91,6 +134,8 @@ struct AdminTemplate {
     notice_ok: String,
     notice_err: String,
     series: Vec<AdminSeriesView>,
+    registration_mode: &'static str,
+    invites: Vec<InviteRow>,
 }
 
 pub async fn admin_page(
@@ -150,16 +195,33 @@ pub async fn admin_page(
         "chapter" => "Глава загружена и сжата в WebP.".to_string(),
         "status" => "Статус обновлён.".to_string(),
         "deleted" => "Удалено.".to_string(),
+        "settings" => "Настройки регистрации обновлены.".to_string(),
+        "invite" if !q.msg.is_empty() => q.msg,
+        "invite" => "Инвайт-код создан.".to_string(),
+        "invite_revoked" => "Инвайт-код отозван.".to_string(),
         "recompress" if !q.msg.is_empty() => q.msg,
         "recompress" => "Сжатие страниц завершено.".to_string(),
         _ => String::new(),
     };
+
+    let reg_mode = get_registration_mode(&state.pool).await;
+    let invites = sqlx::query_as::<_, InviteRow>(
+        "SELECT code, max_uses, uses, note, revoked_at, created_at
+         FROM invite_codes
+         ORDER BY created_at DESC, code DESC
+         LIMIT 50",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
 
     HtmlTemplate(AdminTemplate {
         nav: NavContext::new("admin", Some(&admin)),
         notice_ok,
         notice_err: q.err,
         series: series_views,
+        registration_mode: reg_mode.as_str(),
+        invites,
     })
     .into_response()
 }
@@ -941,6 +1003,99 @@ pub(crate) fn url_encode(msg: &str) -> String {
         }
     }
     encoded
+}
+
+pub async fn update_registration_settings(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<RegistrationSettingsForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let mode = RegistrationMode::parse(&form.registration_mode);
+    if let Err(err) = set_setting(&state.pool, "registration_mode", mode.as_str()).await {
+        return redirect_err(&format!("Не удалось сохранить настройку: {err}"));
+    }
+    Redirect::to("/admin?ok=settings").into_response()
+}
+
+pub async fn create_invite(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<CreateInviteForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let max_uses = form
+        .max_uses
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(1)
+        .clamp(1, 100);
+    let note: String = form.note.trim().chars().take(120).collect();
+    let custom = form.custom_code.trim().to_uppercase();
+    let code = if custom.is_empty() {
+        let hex = random_hex(4).to_uppercase();
+        format!("{}-{}", &hex[0..4], &hex[4..8])
+    } else if custom.len() >= 4
+        && custom.len() <= 32
+        && custom
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        custom
+    } else {
+        return redirect_err("Код должен быть 4–32 символа (латиница, цифры, - или _)");
+    };
+
+    if let Err(err) = sqlx::query(
+        "INSERT INTO invite_codes (code, created_by, max_uses, note) VALUES (?, ?, ?, ?)",
+    )
+    .bind(&code)
+    .bind(admin.id)
+    .bind(max_uses)
+    .bind(&note)
+    .execute(&state.pool)
+    .await
+    {
+        return redirect_err(&format!("Не удалось создать инвайт: {err}"));
+    }
+    let msg = format!("Инвайт создан: {code}");
+    Redirect::to(&format!("/admin?ok=invite&msg={}", url_encode(&msg))).into_response()
+}
+
+pub async fn revoke_invite(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(code): Path<String>,
+    Form(form): Form<AdminCsrfForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let _ = sqlx::query(
+        "UPDATE invite_codes
+         SET revoked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE UPPER(code) = UPPER(?) AND revoked_at IS NULL",
+    )
+    .bind(code.trim())
+    .execute(&state.pool)
+    .await;
+    Redirect::to("/admin?ok=invite_revoked").into_response()
 }
 
 fn redirect_err_to(back: &str, msg: &str) -> Response {

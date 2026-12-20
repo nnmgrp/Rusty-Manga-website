@@ -186,6 +186,8 @@ pub struct AuthUser {
     pub avatar_url: String,
     pub muted_until: Option<String>,
     pub banned_at: Option<String>,
+    #[sqlx(default)]
+    pub approved_at: Option<String>,
     pub csrf_token: String,
     #[sqlx(default)]
     pub unread_notifications: i64,
@@ -279,7 +281,7 @@ impl FromRequestParts<AppState> for OptionalUser {
         };
         let token_hash = hash_token(&raw_token);
         let row = sqlx::query_as::<_, AuthUser>(
-            "SELECT u.id, u.username, u.display_name, u.bio, u.role, u.avatar_url, u.muted_until, u.banned_at, s.csrf_token,
+            "SELECT u.id, u.username, u.display_name, u.bio, u.role, u.avatar_url, u.muted_until, u.banned_at, u.approved_at, s.csrf_token,
                     (SELECT COUNT(*) FROM notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread_notifications
              FROM sessions s
              JOIN users u ON u.id = s.user_id
@@ -293,7 +295,7 @@ impl FromRequestParts<AppState> for OptionalUser {
         .flatten();
 
         let user = match row {
-            Some(u) if u.banned_at.is_none() => Some(u),
+            Some(u) if u.banned_at.is_none() && u.approved_at.is_some() => Some(u),
             Some(_) => {
                 let _ = sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
                     .bind(&token_hash)

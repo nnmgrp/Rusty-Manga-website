@@ -161,6 +161,67 @@
       </section>
     </div>
 
+    <section class="admin-card" style="margin-top:24px">
+      <h2>Регистрация и инвайт-коды</h2>
+      <div class="admin-grid" style="gap:20px">
+        <form method="post" action="/admin/settings/registration" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <label class="field">
+            <span>Режим регистрации</span>
+            <select name="registration_mode">
+              <option value="open" {% if registration_mode == "open" %}selected{% endif %}>Открытая (сразу вход)</option>
+              <option value="approval" {% if registration_mode == "approval" %}selected{% endif %}>Подтверждение модератором</option>
+              <option value="invite" {% if registration_mode == "invite" %}selected{% endif %}>По инвайт-кодам</option>
+              <option value="closed" {% if registration_mode == "closed" %}selected{% endif %}>Закрытая</option>
+            </select>
+          </label>
+          <button type="submit" class="btn-secondary" style="height:38px">Сохранить режим</button>
+        </form>
+
+        <form method="post" action="/admin/invites" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <div class="field-row">
+            <label class="field">
+              <span>Лимит использований</span>
+              <input type="number" name="max_uses" min="1" max="100" value="1">
+            </label>
+            <label class="field">
+              <span>Свой код (опционально)</span>
+              <input type="text" name="custom_code" maxlength="32" placeholder="сгенерируется сам">
+            </label>
+          </div>
+          <label class="field">
+            <span>Заметка</span>
+            <input type="text" name="note" maxlength="120" placeholder="Для друга / команды">
+          </label>
+          <button type="submit" class="btn-primary">Создать инвайт</button>
+        </form>
+      </div>
+
+      {% if !invites.is_empty() %}
+        <div class="chapter-list" style="margin-top:16px">
+          {% for inv in invites %}
+            <div class="chapter-row">
+              <div class="chapter-main">
+                <span class="chapter-name">
+                  <code>{{ inv.code }}</code>
+                  {% if inv.is_revoked() %}<span class="draft-badge">Отозван</span>
+                  {% else if inv.is_exhausted() %}<span class="draft-badge">Исчерпан</span>{% endif %}
+                </span>
+                <span class="chapter-meta">{{ inv.uses }} / {{ inv.max_uses }} · {{ inv.created_short() }}{% if !inv.note.is_empty() %} · {{ inv.note }}{% endif %}</span>
+              </div>
+              {% if !inv.is_revoked() %}
+                <form method="post" action="/admin/invites/{{ inv.code }}/revoke">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Отозвать</button>
+                </form>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+
     {% if !series.is_empty() %}
       <section class="admin-card" style="margin-top:24px">
         <h2>Сжатие текущих страниц в WebP</h2>

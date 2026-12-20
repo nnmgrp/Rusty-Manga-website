@@ -366,9 +366,13 @@ struct UserRow {
     role: String,
     muted_until: Option<String>,
     banned_at: Option<String>,
+    approved_at: Option<String>,
 }
 
 impl UserRow {
+    fn is_pending(&self) -> bool {
+        self.approved_at.is_none()
+    }
     fn role_label(&self) -> &'static str {
         match self.role.as_str() {
             "admin" => "Админ",
@@ -403,9 +407,10 @@ pub async fn users_page(
         "SELECT id, username, role,
                 CASE WHEN muted_until > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
                      THEN muted_until ELSE NULL END AS muted_until,
-                banned_at
+                banned_at,
+                approved_at
          FROM users
-         ORDER BY id ASC
+         ORDER BY (approved_at IS NULL) DESC, id ASC
          LIMIT 200",
     )
     .fetch_all(&state.pool)
@@ -596,6 +601,78 @@ pub async fn unban_user(
     Redirect::to("/mod/users").into_response()
 }
 
+pub async fn approve_user(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(user_id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let updated = sqlx::query(
+        "UPDATE users
+         SET approved_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
+             approved_by = ?
+         WHERE id = ? AND approved_at IS NULL",
+    )
+    .bind(moderator.id)
+    .bind(user_id)
+    .execute(&state.pool)
+    .await;
+    if updated.map(|r| r.rows_affected()).unwrap_or(0) > 0 {
+        log_action(
+            &state,
+            moderator.id,
+            "approve_user",
+            "user",
+            &user_id.to_string(),
+            "",
+        )
+        .await;
+    }
+    Redirect::to("/mod/users").into_response()
+}
+
+pub async fn reject_user(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(user_id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    // Удалять можно только неподтверждённую заявку обычного пользователя.
+    let deleted = sqlx::query(
+        "DELETE FROM users
+         WHERE id = ? AND approved_at IS NULL AND role = 'user'",
+    )
+    .bind(user_id)
+    .execute(&state.pool)
+    .await;
+    if deleted.map(|r| r.rows_affected()).unwrap_or(0) > 0 {
+        log_action(
+            &state,
+            moderator.id,
+            "reject_user",
+            "user",
+            &user_id.to_string(),
+            "",
+        )
+        .await;
+    }
+    Redirect::to("/mod/users").into_response()
+}
+
 /* ---------- Журнал модерации ---------- */
 
 #[derive(Debug, FromRow)]
@@ -618,6 +695,8 @@ impl LogRow {
             "unpin" => "Открепление",
             "report_resolve" => "Жалоба решена",
             "report_dismiss" => "Жалоба отклонена",
+            "approve_user" => "Одобрение аккаунта",
+            "reject_user" => "Отклонение заявки",
             "mute" => "Мут",
             "unmute" => "Снятие мута",
             "ban" => "Бан",

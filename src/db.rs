@@ -36,3 +36,58 @@ pub async fn init_pool(database_url: &str) -> Result<SqlitePool, Box<dyn std::er
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationMode {
+    Open,
+    Approval,
+    Invite,
+    Closed,
+}
+
+impl RegistrationMode {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "approval" => Self::Approval,
+            "invite" => Self::Invite,
+            "closed" => Self::Closed,
+            _ => Self::Open,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Approval => "approval",
+            Self::Invite => "invite",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+pub async fn get_setting(pool: &SqlitePool, key: &str, default: &str) -> String {
+    sqlx::query_scalar::<_, String>("SELECT value FROM site_settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| default.to_string())
+}
+
+pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO site_settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(key)
+    .bind(value)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn get_registration_mode(pool: &SqlitePool) -> RegistrationMode {
+    let raw = get_setting(pool, "registration_mode", "open").await;
+    RegistrationMode::parse(&raw)
+}
