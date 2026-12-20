@@ -646,26 +646,9 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   .catalog-filters .topbar-actions { flex: 1 1 100%; width: 100%; margin-left: 0; gap: 8px; flex-wrap: wrap; }
   .catalog-filters .select-ctrl { flex: 1 1 calc(50% - 4px); min-width: 0; }
   .catalog-filters .topbar-actions .btn-secondary { flex: 0 0 auto; }
-  .cat-root[data-catalog-view="grid"] .cat-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   .page-body { padding: 16px 16px 32px; }
   .field-row, .field-row-asym, .field-row-check { grid-template-columns: 1fr; }
-  /* Prevent iOS Safari forced zoom on focused inputs/selects */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
-  select,
-  textarea,
-  .search-input,
-  .select-ctrl,
-  .lib-rating,
-  .team-inline-input,
-  .team-inline-select,
-  .cat-ch-search { font-size: 16px; }
   .tab-btn { height: 36px; }
-  .team-series-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .team-link-pill { height: 34px; padding: 0 12px; }
-  .cat-view-toggle { height: 40px; }
-  .cat-view-btn { width: 36px; height: 32px; }
-  .cat-expand-btn { width: 36px; height: 36px; }
-  .cat-ch-pg-btn { min-width: 34px; height: 34px; }
 }
 
 /* Auth */
@@ -3143,7 +3126,8 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
 .acontent-chapter-list {
   max-height: 420px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3234,7 +3218,8 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
 .aforum-list {
   max-height: 520px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   padding-right: 4px;
@@ -3446,7 +3431,8 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
 .invite-codes-scroll {
   max-height: 440px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   padding-right: 4px;
@@ -3816,6 +3802,7 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
 .cat-ch-scroll {
   max-height: 290px;
   overflow-y: auto;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -3956,3 +3943,36 @@ button.forum-eng-pill:hover { background: var(--surface); border-color: var(--bo
 .branch-card-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .branch-card-name { font-size: 14.5px; font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
 .branch-card-cta { font-size: 13px; font-weight: 600; color: var(--accent-strong); white-space: nowrap; flex-shrink: 0; }
+
+/* Final mobile overrides (placed last so later component rules cannot shadow them) */
+@media (max-width: 768px) {
+  .catalog-filters { gap: 8px; padding: 10px 16px; }
+  .catalog-filters .search-box { flex: 1 1 100%; max-width: none; }
+  .cat-root[data-catalog-view="grid"] .cat-items {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 12px;
+  }
+  .team-series-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .aforum-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .cat-view-toggle { height: 40px; }
+  .cat-view-btn { width: 36px; height: 32px; }
+  .cat-expand-btn { width: 36px; height: 36px; }
+  .cat-ch-pg-btn { min-width: 34px; height: 34px; }
+  .team-link-pill { height: 34px; padding: 0 12px; }
+  /* Prevent iOS Safari forced zoom on focused inputs/selects */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea,
+  .search-input,
+  .select-ctrl,
+  .lib-rating,
+  .team-inline-input,
+  .team-inline-select,
+  .cat-ch-search { font-size: 16px; }
+}
