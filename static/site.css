@@ -60,18 +60,31 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body {
+html {
   margin: 0;
   padding: 0;
   width: 100%;
-  min-height: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+}
+body {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  overflow-x: clip;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-y;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; }
@@ -91,28 +104,34 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   stroke-linejoin: round;
 }
 
-/* App-shell */
-.shell { display: flex; min-height: 100svh; width: 100%; }
+/* App-shell: внутренний скролл только внутри .workspace — документ и сайдбар неподвижны */
+.shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
 
 .sidebar {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  overflow: hidden;
-  isolation: isolate;
-  transform: translateZ(0);
-  overscroll-behavior: contain;
+  position: relative;
+  flex: 0 0 var(--sidebar-w);
   width: var(--sidebar-w);
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   background: var(--panel);
   border-right: 1px solid var(--border);
   padding: 14px 12px;
   z-index: 40;
-  transition: width 180ms ease, padding 180ms ease;
+  transition: flex-basis 180ms ease, width 180ms ease, padding 180ms ease;
 }
 .shell.sidebar-collapsed .sidebar {
+  flex-basis: var(--sidebar-rail);
   width: var(--sidebar-rail);
   padding: 14px 10px;
 }
@@ -185,14 +204,15 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 .workspace {
   flex: 1 1 0%;
   min-width: 0;
-  margin-left: var(--sidebar-w);
+  min-height: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
-  min-height: 100svh;
-  transition: margin-left 180ms ease;
-}
-.shell.sidebar-collapsed .workspace {
-  margin-left: var(--sidebar-rail);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 .page-container, .detail-container, .topbar-inner {
   width: 100%;
@@ -201,6 +221,7 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   margin-right: auto;
 }
 .page-container, .detail-container {
+  flex: 0 0 auto;
   container-type: inline-size;
   container-name: workspace;
 }
@@ -212,7 +233,7 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 
 /* Topbar */
 .topbar {
-  position: sticky; top: 0; z-index: 30; height: 60px; display: flex; align-items: center;
+  position: sticky; top: 0; z-index: 30; flex-shrink: 0; height: 60px; display: flex; align-items: center;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
@@ -521,8 +542,7 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 @media (max-width: 768px) {
   .sidebar { display: none; }
   .mobile-nav { display: flex; }
-  .workspace,
-  .shell.sidebar-collapsed .workspace { margin-left: 0; padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .workspace { width: 100%; padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
   .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   .topbar-inner { padding: 0 16px; }
   .catalog-topbar { height: auto; min-height: 60px; }
