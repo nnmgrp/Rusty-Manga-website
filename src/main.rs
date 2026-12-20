@@ -334,12 +334,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(routes::news::create_announcement),
         )
         .route(
+            "/admin/announcements/{id}/update",
+            post(routes::news::update_announcement),
+        )
+        .route(
             "/admin/announcements/{id}/toggle",
             post(routes::news::toggle_announcement),
         )
         .route(
             "/admin/announcements/{id}/delete",
             post(routes::news::delete_announcement),
+        )
+        .route(
+            "/admin/markdown-preview",
+            post(routes::news::markdown_preview).layer(DefaultBodyLimit::max(MAX_JSON_BYTES)),
         )
         .route("/admin/invites", post(routes::admin::create_invite))
         .route(

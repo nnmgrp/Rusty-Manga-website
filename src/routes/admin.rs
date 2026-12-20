@@ -262,6 +262,8 @@ pub async fn admin_page(
         "category_deleted" => "Категория форума удалена.".to_string(),
         "about" => "Блок «О сайте» обновлён.".to_string(),
         "announcement" => "Запись опубликована.".to_string(),
+        "draft" => "Черновик сохранён.".to_string(),
+        "announcement_updated" => "Запись обновлена.".to_string(),
         "invite" if !q.msg.is_empty() => q.msg,
         "invite" => "Инвайт-код создан.".to_string(),
         "invite_revoked" => "Инвайт-код отозван.".to_string(),
@@ -287,9 +289,11 @@ pub async fn admin_page(
     .await
     .unwrap_or_default();
     let announcements = sqlx::query_as::<_, AnnouncementRow>(
-        "SELECT id, kind, title, body, pinned, active, created_at, NULL AS author_name
-         FROM site_announcements
-         ORDER BY pinned DESC, created_at DESC, id DESC
+        "SELECT a.id, a.kind, a.title, a.body, a.pinned, a.active, a.created_at,
+                u.username AS author_name
+         FROM site_announcements a
+         LEFT JOIN users u ON u.id = a.author_id
+         ORDER BY a.pinned DESC, a.created_at DESC, a.id DESC
          LIMIT 50",
     )
     .fetch_all(&state.pool)

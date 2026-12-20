@@ -259,14 +259,30 @@
         {% endif %}
       </section>
     {% else if active_tab == "news" %}
-      <section class="admin-card">
-        <h2>Плашка о сайте, анонсы и обновления</h2>
-        <div class="admin-grid" style="gap:20px">
-          <form method="post" action="/admin/settings/about" class="admin-form">
-            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <div class="field">
-              <span>Текст блока «О сайте» (страница /news, до 2000 символов)</span>
-              <div class="forum-composer">
+      <div id="admin-news-root" data-csrf="{{ nav.csrf_token }}">
+        <div class="anews-topbar">
+          <div class="anews-topbar-text">
+            <h2 class="anews-page-title">Новости и блок «О сайте»</h2>
+            <p class="anews-page-sub">Публикации отображаются на <code>/news</code>, а верхняя плашка — над всеми страницами сайта.</p>
+          </div>
+          <a href="/news" class="btn-secondary anews-open-link" style="height:36px">↗ Открыть /news</a>
+        </div>
+
+        <div class="anews-grid">
+          <!-- Левая колонка (5fr): «О сайте» -->
+          <section class="anews-card">
+            <div class="anews-card-head">
+              <div class="anews-card-title">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <h3>Блок «О сайте»</h3>
+              </div>
+              <span class="anews-pill">Публичный</span>
+            </div>
+            <p class="anews-card-desc">Отображается наверху страницы <code>/news</code> · до 2000 символов.</p>
+
+            <form method="post" action="/admin/settings/about" class="anews-card-form" id="anews-about-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <div class="forum-composer anews-editor" data-md-preview-box>
                 <div class="forum-composer-toolbar">
                   <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
                     <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
@@ -284,102 +300,277 @@
                     </button>
                     <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
                   </div>
-                  <span class="forum-md-hint">
-                    <span class="forum-md-badge">M↓</span>
-                    <span>Поддерживается Markdown</span>
-                  </span>
+                  <div class="anews-seg anews-seg-sm" role="tablist" aria-label="Режим редактора">
+                    <button type="button" class="anews-seg-btn active" data-md-mode-btn="code" role="tab" aria-selected="true">Код</button>
+                    <button type="button" class="anews-seg-btn" data-md-mode-btn="preview" role="tab" aria-selected="false">Превью</button>
+                  </div>
                 </div>
-                <textarea name="site_about" class="forum-composer-textarea" rows="7" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
-                <div class="forum-composer-foot" style="justify-content:flex-end">
-                  <button type="submit" class="btn-secondary" style="height:34px">Сохранить «О сайте»</button>
+                <textarea name="site_about" id="anews-about-ta" class="forum-composer-textarea anews-textarea" rows="10" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
+                <div class="forum-md anews-preview" data-md-preview-out hidden></div>
+              </div>
+
+              <div class="anews-card-foot">
+                <div class="anews-foot-meta">
+                  <span class="anews-tabular" id="anews-about-count">0 / 2000</span>
+                  <span class="anews-unsaved" id="anews-about-dirty" hidden>Не сохранено</span>
+                </div>
+                <div class="anews-foot-actions">
+                  <button type="button" class="text-btn" id="anews-about-reset" hidden>Сбросить</button>
+                  <button type="submit" class="btn-secondary" style="height:36px">Сохранить «О сайте»</button>
                 </div>
               </div>
-            </div>
-          </form>
+            </form>
+          </section>
 
-          <form method="post" action="/admin/announcements" class="admin-form">
-            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <div class="field-row-check">
-              <label class="field">
-                <span>Тип записи</span>
-                <select name="kind">
-                  <option value="announcement">Анонс (/news)</option>
-                  <option value="changelog">Обновление (/news)</option>
-                  <option value="banner">Верхняя плашка (на всех страницах)</option>
-                </select>
-              </label>
-              <label class="auth-remember" style="height:38px">
-                <input type="checkbox" name="pinned" value="1">
-                <span>Закрепить</span>
-              </label>
+          <!-- Правая колонка (7fr): Новая публикация -->
+          <section class="anews-card">
+            <div class="anews-card-head">
+              <div class="anews-card-title">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <h3>Создать анонс или обновление</h3>
+              </div>
             </div>
-            <label class="field">
-              <span>Заголовок *</span>
-              <input type="text" name="title" required maxlength="140" placeholder="Обновление читалки или важный анонс">
-            </label>
-            <div class="field">
-              <span>Текст</span>
-              <div class="forum-composer">
-                <div class="forum-composer-toolbar">
-                  <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
-                    <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
-                    <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
-                    <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
-                    <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
-                    <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
-                      <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <p class="anews-card-desc">Опубликуйте новость сразу или сохраните как черновик.</p>
+
+            <form method="post" action="/admin/announcements" class="anews-card-form" id="anews-create-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <input type="hidden" name="kind" value="announcement" id="anews-create-kind">
+
+              <div class="anews-controls-row">
+                <div class="field" style="margin:0">
+                  <span>Тип записи</span>
+                  <div class="anews-seg" data-anews-kind-seg="#anews-create-kind" role="group" aria-label="Тип записи">
+                    <button type="button" class="anews-seg-btn active" data-kind-val="announcement">
+                      <span class="anews-dot anews-dot-info"></span>Анонс
                     </button>
-                    <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
-                      <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+                    <button type="button" class="anews-seg-btn" data-kind-val="changelog">
+                      <span class="anews-dot anews-dot-ok"></span>Обновление
                     </button>
-                    <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
-                      <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                    <button type="button" class="anews-seg-btn" data-kind-val="banner">
+                      <span class="anews-dot anews-dot-warn"></span>Плашка
                     </button>
-                    <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
                   </div>
-                  <span class="forum-md-hint">
-                    <span class="forum-md-badge">M↓</span>
-                    <span>Поддерживается Markdown</span>
-                  </span>
                 </div>
-                <textarea name="body" class="forum-composer-textarea" rows="5" maxlength="2000" placeholder="Подробности…"></textarea>
-                <div class="forum-composer-foot" style="justify-content:flex-end">
-                  <button type="submit" class="btn-primary forum-composer-submit">
+
+                <label class="anews-switch">
+                  <input type="checkbox" class="anews-switch-input" name="pinned" value="1">
+                  <span class="anews-switch-track" aria-hidden="true"></span>
+                  <span>Закрепить наверху</span>
+                </label>
+              </div>
+
+              <label class="field" style="margin-top:14px">
+                <span>Заголовок *</span>
+                <div class="anews-input-wrap">
+                  <input type="text" name="title" id="anews-create-title" required maxlength="140" placeholder="Обновление читалки или важный анонс">
+                  <span class="anews-input-counter anews-tabular" id="anews-create-title-count">0 / 140</span>
+                </div>
+              </label>
+
+              <div class="field anews-field-grow">
+                <span>Текст</span>
+                <div class="forum-composer anews-editor" data-md-preview-box>
+                  <div class="forum-composer-toolbar">
+                    <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
+                      <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
+                      <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
+                      <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
+                      <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
+                      <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
+                        <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                      </button>
+                      <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
+                        <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+                      </button>
+                      <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
+                        <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                      </button>
+                      <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
+                    </div>
+                    <div class="anews-seg anews-seg-sm" role="tablist" aria-label="Режим редактора">
+                      <button type="button" class="anews-seg-btn active" data-md-mode-btn="code" role="tab" aria-selected="true">Код</button>
+                      <button type="button" class="anews-seg-btn" data-md-mode-btn="preview" role="tab" aria-selected="false">Превью</button>
+                    </div>
+                  </div>
+                  <textarea name="body" id="anews-create-body" class="forum-composer-textarea anews-textarea" rows="6" maxlength="2000" placeholder="Подробности…"></textarea>
+                  <div class="forum-md anews-preview" data-md-preview-out hidden></div>
+                </div>
+              </div>
+
+              <div class="anews-card-foot">
+                <div class="anews-foot-meta">
+                  <span>M↓ Markdown</span>
+                  <span class="anews-tabular" id="anews-create-body-count">0 / 2000</span>
+                </div>
+                <div class="anews-foot-actions">
+                  <button type="submit" name="action" value="draft" class="btn-secondary" style="height:36px">В черновик</button>
+                  <button type="submit" name="action" value="publish" class="btn-primary forum-composer-submit" style="height:36px">
                     <svg class="ic" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
                     <span>Опубликовать</span>
                   </button>
                 </div>
               </div>
-            </div>
-          </form>
+            </form>
+          </section>
         </div>
 
-        {% if !announcements.is_empty() %}
-          <div class="chapter-list" style="margin-top:16px">
-            {% for a in announcements %}
-              <div class="chapter-row">
-                <div class="chapter-main">
-                  <span class="chapter-name">
-                    <span class="draft-badge">{{ a.kind_label() }}</span>
-                    {{ a.title }}
-                    {% if a.pinned %}<span class="draft-badge">Закреплено</span>{% endif %}
-                    {% if !a.active %}<span class="draft-badge">Скрыто</span>{% endif %}
-                  </span>
-                  <span class="chapter-meta">{{ a.created_short() }}{% if !a.body.is_empty() %} · {{ a.body }}{% endif %}</span>
-                </div>
-                <form method="post" action="/admin/announcements/{{ a.id }}/toggle">
-                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                  <button type="submit" class="text-btn">{% if a.active %}Скрыть{% else %}Показать{% endif %}</button>
-                </form>
-                <form method="post" action="/admin/announcements/{{ a.id }}/delete" onsubmit="return confirm('Удалить эту запись?')">
-                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                  <button type="submit" class="text-btn danger">Удалить</button>
-                </form>
-              </div>
-            {% endfor %}
+        <!-- Список публикаций -->
+        <section class="anews-card" style="margin-top:20px">
+          <div class="anews-list-head">
+            <div class="anews-card-title">
+              <h3>Список публикаций</h3>
+              <span class="anews-pill anews-tabular" id="anews-visible-count">{{ announcements.len() }}</span>
+            </div>
+            <div class="anews-search-wrap">
+              <input type="search" id="anews-search" class="anews-search-input" placeholder="Поиск по заголовку или тексту…">
+            </div>
           </div>
-        {% endif %}
-      </section>
+
+          <div class="anews-filter-bar" role="group" aria-label="Фильтр публикаций">
+            <button type="button" class="anews-filter-chip active" data-anews-filter="all">Все</button>
+            <button type="button" class="anews-filter-chip" data-anews-filter="announcement">Анонсы</button>
+            <button type="button" class="anews-filter-chip" data-anews-filter="changelog">Обновления</button>
+            <button type="button" class="anews-filter-chip" data-anews-filter="banner">Плашки</button>
+            <button type="button" class="anews-filter-chip" data-anews-filter="pinned">Закреплённые</button>
+            <button type="button" class="anews-filter-chip" data-anews-filter="hidden">Скрытые</button>
+          </div>
+
+          {% if announcements.is_empty() %}
+            <div class="empty-state" style="padding:32px 16px">
+              <div class="empty-title">Публикаций пока нет</div>
+              <div>Создайте первый анонс, обновление или верхнюю плашку выше.</div>
+            </div>
+          {% else %}
+            <div class="anews-list" id="anews-list">
+              {% for a in announcements %}
+                <div class="anews-row"
+                     data-kind="{{ a.kind }}"
+                     data-pinned="{% if a.pinned %}1{% else %}0{% endif %}"
+                     data-active="{% if a.active %}1{% else %}0{% endif %}"
+                     data-search="{{ a.title }} {{ a.body }}">
+                  <div class="anews-row-main">
+                    <div class="anews-row-badges">
+                      <span class="anews-badge anews-badge--{{ a.kind }}">{{ a.kind_label() }}</span>
+                      {% if a.active %}
+                        <span class="anews-badge anews-badge--ok">Опубликовано</span>
+                      {% else %}
+                        <span class="anews-badge anews-badge--muted">Черновик / скрыто</span>
+                      {% endif %}
+                      {% if a.pinned %}
+                        <span class="anews-badge anews-badge--accent">Закреплено</span>
+                      {% endif %}
+                      <span class="anews-row-meta">{{ a.created_short() }} · {{ a.author_label() }}</span>
+                    </div>
+                    <div class="anews-row-title">{{ a.title }}</div>
+                    {% if !a.body.is_empty() %}
+                      <div class="anews-row-excerpt">{{ a.body }}</div>
+                    {% endif %}
+                  </div>
+                  <div class="anews-row-actions">
+                    <button type="button"
+                            class="text-btn"
+                            data-anews-edit
+                            data-id="{{ a.id }}"
+                            data-kind="{{ a.kind }}"
+                            data-title="{{ a.title }}"
+                            data-body="{{ a.body }}"
+                            data-pinned="{% if a.pinned %}1{% else %}0{% endif %}">Изменить</button>
+                    <form method="post" action="/admin/announcements/{{ a.id }}/toggle">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="text-btn">{% if a.active %}Скрыть{% else %}Показать{% endif %}</button>
+                    </form>
+                    <form method="post" action="/admin/announcements/{{ a.id }}/delete" onsubmit="return confirm('Удалить эту запись?')">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="text-btn danger">Удалить</button>
+                    </form>
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+            <div class="empty-state" id="anews-empty-filter" hidden style="padding:28px 16px">
+              <div class="empty-title">Ничего не найдено</div>
+              <div>Попробуйте изменить поисковый запрос или фильтр.</div>
+            </div>
+          {% endif %}
+        </section>
+
+        <!-- Модалка редактирования записи -->
+        <dialog class="anews-dialog" id="anews-edit-dialog" aria-labelledby="anews-edit-title-head">
+          <form method="post" action="/admin/announcements/0/update" id="anews-edit-form" class="anews-dialog-inner">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <input type="hidden" name="kind" value="announcement" id="anews-edit-kind">
+            <div class="anews-dialog-head">
+              <h3 id="anews-edit-title-head">Редактировать запись</h3>
+              <button type="button" class="mobile-menu-close" id="anews-edit-close" aria-label="Закрыть">&times;</button>
+            </div>
+
+            <div class="anews-controls-row">
+              <div class="field" style="margin:0">
+                <span>Тип записи</span>
+                <div class="anews-seg" data-anews-kind-seg="#anews-edit-kind" role="group" aria-label="Тип записи">
+                  <button type="button" class="anews-seg-btn" data-kind-val="announcement">
+                    <span class="anews-dot anews-dot-info"></span>Анонс
+                  </button>
+                  <button type="button" class="anews-seg-btn" data-kind-val="changelog">
+                    <span class="anews-dot anews-dot-ok"></span>Обновление
+                  </button>
+                  <button type="button" class="anews-seg-btn" data-kind-val="banner">
+                    <span class="anews-dot anews-dot-warn"></span>Плашка
+                  </button>
+                </div>
+              </div>
+              <label class="anews-switch">
+                <input type="checkbox" class="anews-switch-input" name="pinned" value="1" id="anews-edit-pinned">
+                <span class="anews-switch-track" aria-hidden="true"></span>
+                <span>Закрепить наверху</span>
+              </label>
+            </div>
+
+            <label class="field" style="margin-top:14px">
+              <span>Заголовок *</span>
+              <div class="anews-input-wrap">
+                <input type="text" name="title" id="anews-edit-title" required maxlength="140">
+                <span class="anews-input-counter anews-tabular" id="anews-edit-title-count">0 / 140</span>
+              </div>
+            </label>
+
+            <div class="field" style="margin-top:12px">
+              <span>Текст (Markdown)</span>
+              <div class="forum-composer anews-editor" data-md-preview-box>
+                <div class="forum-composer-toolbar">
+                  <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
+                    <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
+                    <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
+                  </div>
+                  <div class="anews-seg anews-seg-sm" role="tablist" aria-label="Режим редактора">
+                    <button type="button" class="anews-seg-btn active" data-md-mode-btn="code" role="tab" aria-selected="true">Код</button>
+                    <button type="button" class="anews-seg-btn" data-md-mode-btn="preview" role="tab" aria-selected="false">Превью</button>
+                  </div>
+                </div>
+                <textarea name="body" id="anews-edit-body" class="forum-composer-textarea anews-textarea" rows="6" maxlength="2000"></textarea>
+                <div class="forum-md anews-preview" data-md-preview-out hidden></div>
+              </div>
+            </div>
+
+            <div class="anews-dialog-foot">
+              <button type="button" class="btn-secondary" id="anews-edit-cancel" style="height:36px">Отмена</button>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Сохранить изменения</button>
+            </div>
+          </form>
+        </dialog>
+      </div>
     {% else if active_tab == "forum" %}
       <div class="admin-grid">
         <section class="admin-card">

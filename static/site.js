@@ -1270,4 +1270,235 @@
       if (teamBannerPreview) teamBannerPreview.style.opacity = (v / 100).toFixed(2);
     });
   }
+
+  var adminNewsRoot = document.getElementById("admin-news-root");
+  if (adminNewsRoot) {
+    var anewsCsrf = adminNewsRoot.getAttribute("data-csrf") || "";
+
+    function updateCounter(input, out, limit, suffix) {
+      if (!input || !out) return;
+      var len = input.value.length;
+      out.textContent = suffix ? (len + " " + suffix) : (len + " / " + limit);
+      out.classList.toggle("is-warn", limit > 0 && len >= Math.floor(limit * 0.9) && len <= limit);
+      out.classList.toggle("is-over", limit > 0 && len > limit);
+    }
+
+    var aboutTa = document.getElementById("anews-about-ta");
+    var aboutCount = document.getElementById("anews-about-count");
+    var aboutDirty = document.getElementById("anews-about-dirty");
+    var aboutReset = document.getElementById("anews-about-reset");
+    var aboutInitial = aboutTa ? aboutTa.value : "";
+
+    function refreshAboutState() {
+      if (!aboutTa) return;
+      updateCounter(aboutTa, aboutCount, 2000);
+      var dirty = aboutTa.value !== aboutInitial;
+      if (aboutDirty) aboutDirty.hidden = !dirty;
+      if (aboutReset) aboutReset.hidden = !dirty;
+    }
+    if (aboutTa) {
+      refreshAboutState();
+      aboutTa.addEventListener("input", refreshAboutState);
+    }
+    if (aboutReset && aboutTa) {
+      aboutReset.addEventListener("click", function () {
+        aboutTa.value = aboutInitial;
+        refreshAboutState();
+      });
+    }
+
+    var createTitle = document.getElementById("anews-create-title");
+    var createTitleCount = document.getElementById("anews-create-title-count");
+    if (createTitle) {
+      updateCounter(createTitle, createTitleCount, 140);
+      createTitle.addEventListener("input", function () {
+        updateCounter(createTitle, createTitleCount, 140);
+      });
+    }
+    var createBody = document.getElementById("anews-create-body");
+    var createBodyCount = document.getElementById("anews-create-body-count");
+    if (createBody) {
+      updateCounter(createBody, createBodyCount, 2000);
+      createBody.addEventListener("input", function () {
+        updateCounter(createBody, createBodyCount, 2000);
+      });
+    }
+
+    function setKindSeg(seg, val) {
+      if (!seg) return;
+      var targetSel = seg.getAttribute("data-anews-kind-seg");
+      var hiddenInput = targetSel ? document.querySelector(targetSel) : null;
+      if (hiddenInput) hiddenInput.value = val;
+      seg.querySelectorAll("[data-kind-val]").forEach(function (btn) {
+        btn.classList.toggle("active", btn.getAttribute("data-kind-val") === val);
+      });
+    }
+
+    adminNewsRoot.querySelectorAll("[data-anews-kind-seg]").forEach(function (seg) {
+      seg.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-kind-val]");
+        if (!btn) return;
+        setKindSeg(seg, btn.getAttribute("data-kind-val") || "announcement");
+      });
+    });
+
+    function switchMdBoxMode(box, mode) {
+      var ta = box.querySelector("textarea");
+      var out = box.querySelector("[data-md-preview-out]");
+      if (!ta || !out) return;
+      box.querySelectorAll("[data-md-mode-btn]").forEach(function (btn) {
+        var active = btn.getAttribute("data-md-mode-btn") === mode;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      if (mode === "code") {
+        ta.hidden = false;
+        out.hidden = true;
+        return;
+      }
+      ta.hidden = true;
+      out.hidden = false;
+      var raw = ta.value || "";
+      if (!raw.trim()) {
+        out.classList.add("is-empty");
+        out.textContent = "Предпросмотр пуст — введите текст во вкладке «Код».";
+        return;
+      }
+      var reqId = (parseInt(box.getAttribute("data-preview-seq") || "0", 10) || 0) + 1;
+      box.setAttribute("data-preview-seq", String(reqId));
+      out.classList.add("is-empty");
+      out.textContent = "Загрузка предпросмотра…";
+      fetch("/admin/markdown-preview", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": anewsCsrf
+        },
+        body: JSON.stringify({ text: raw })
+      })
+        .then(function (resp) {
+          return resp.json().then(function (data) {
+            return { ok: resp.ok, data: data };
+          });
+        })
+        .then(function (res) {
+          if (box.getAttribute("data-preview-seq") !== String(reqId)) return;
+          if (!res.ok) {
+            out.classList.add("is-empty");
+            out.textContent = (res.data && res.data.error) || "Не удалось построить предпросмотр.";
+            return;
+          }
+          out.classList.remove("is-empty");
+          out.innerHTML = (res.data && res.data.html) || "";
+        })
+        .catch(function () {
+          if (box.getAttribute("data-preview-seq") !== String(reqId)) return;
+          out.classList.add("is-empty");
+          out.textContent = "Ошибка сети при предпросмотре.";
+        });
+    }
+
+    adminNewsRoot.addEventListener("click", function (ev) {
+      var modeBtn = ev.target.closest("[data-md-mode-btn]");
+      if (modeBtn) {
+        var box = modeBtn.closest("[data-md-preview-box]");
+        if (box) switchMdBoxMode(box, modeBtn.getAttribute("data-md-mode-btn") || "code");
+        return;
+      }
+      var mdToolBtn = ev.target.closest(".forum-md-btn");
+      if (mdToolBtn) {
+        var toolBox = mdToolBtn.closest("[data-md-preview-box]");
+        if (toolBox) {
+          var previewOut = toolBox.querySelector("[data-md-preview-out]");
+          if (previewOut && !previewOut.hidden) {
+            switchMdBoxMode(toolBox, "code");
+          }
+        }
+      }
+    });
+
+    var anewsSearch = document.getElementById("anews-search");
+    var anewsList = document.getElementById("anews-list");
+    var anewsVisibleCount = document.getElementById("anews-visible-count");
+    var anewsEmptyFilter = document.getElementById("anews-empty-filter");
+    var activeFilter = "all";
+
+    function applyAnewsFilter() {
+      if (!anewsList) return;
+      var q = anewsSearch ? anewsSearch.value.trim().toLowerCase() : "";
+      var visible = 0;
+      anewsList.querySelectorAll(".anews-row").forEach(function (row) {
+        var hay = (row.getAttribute("data-search") || "").toLowerCase();
+        var kind = row.getAttribute("data-kind") || "";
+        var pinned = row.getAttribute("data-pinned") === "1";
+        var active = row.getAttribute("data-active") === "1";
+        var matchText = !q || hay.indexOf(q) !== -1;
+        var matchFilter =
+          activeFilter === "all" ||
+          (activeFilter === "pinned" && pinned) ||
+          (activeFilter === "hidden" && !active) ||
+          activeFilter === kind;
+        var show = matchText && matchFilter;
+        row.hidden = !show;
+        if (show) visible += 1;
+      });
+      if (anewsVisibleCount) anewsVisibleCount.textContent = String(visible);
+      if (anewsEmptyFilter) anewsEmptyFilter.hidden = visible !== 0;
+    }
+
+    if (anewsSearch) {
+      anewsSearch.addEventListener("input", applyAnewsFilter);
+    }
+    adminNewsRoot.querySelectorAll("[data-anews-filter]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        activeFilter = chip.getAttribute("data-anews-filter") || "all";
+        adminNewsRoot.querySelectorAll("[data-anews-filter]").forEach(function (c) {
+          c.classList.toggle("active", c === chip);
+        });
+        applyAnewsFilter();
+      });
+    });
+
+    var editDialog = document.getElementById("anews-edit-dialog");
+    var editForm = document.getElementById("anews-edit-form");
+    var editTitle = document.getElementById("anews-edit-title");
+    var editTitleCount = document.getElementById("anews-edit-title-count");
+    var editBody = document.getElementById("anews-edit-body");
+    var editPinned = document.getElementById("anews-edit-pinned");
+    var editClose = document.getElementById("anews-edit-close");
+    var editCancel = document.getElementById("anews-edit-cancel");
+    var editKindSeg = editDialog ? editDialog.querySelector("[data-anews-kind-seg]") : null;
+
+    if (editTitle) {
+      editTitle.addEventListener("input", function () {
+        updateCounter(editTitle, editTitleCount, 140);
+      });
+    }
+    if (editDialog && typeof editDialog.showModal === "function") {
+      function closeEditDialog() {
+        if (editDialog.open) editDialog.close();
+      }
+      if (editClose) editClose.addEventListener("click", closeEditDialog);
+      if (editCancel) editCancel.addEventListener("click", closeEditDialog);
+      editDialog.addEventListener("click", function (ev) {
+        if (ev.target === editDialog) closeEditDialog();
+      });
+
+      adminNewsRoot.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-anews-edit]");
+        if (!btn || !editForm) return;
+        var id = btn.getAttribute("data-id") || "0";
+        editForm.setAttribute("action", "/admin/announcements/" + encodeURIComponent(id) + "/update");
+        setKindSeg(editKindSeg, btn.getAttribute("data-kind") || "announcement");
+        if (editTitle) editTitle.value = btn.getAttribute("data-title") || "";
+        if (editBody) editBody.value = btn.getAttribute("data-body") || "";
+        if (editPinned) editPinned.checked = btn.getAttribute("data-pinned") === "1";
+        updateCounter(editTitle, editTitleCount, 140);
+        var editBox = editDialog.querySelector("[data-md-preview-box]");
+        if (editBox) switchMdBoxMode(editBox, "code");
+        editDialog.showModal();
+      });
+    }
+  }
 })();
