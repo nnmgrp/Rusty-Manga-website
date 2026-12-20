@@ -4,6 +4,73 @@
 
 Репозиторий служит живым примером реализации и интеграции встраиваемой Rust-читалки [nnmgrp/Manga-RUST-Viewer](https://github.com/nnmgrp/Manga-RUST-Viewer) — веб-компонента `<manga-reader>` (Rust + WebAssembly) с тремя режимами чтения, RTL/LTR, темами, главами и комментариями — в целях изучения и упрощения её подключения к сайтам.
 
+## Сборка и запуск
+
+### Что потребуется
+- Rust (stable) и `cargo`
+- Для сборки встроенной читалки [Manga-RUST-Viewer](https://github.com/nnmgrp/Manga-RUST-Viewer): target `wasm32-unknown-unknown` и `trunk`
+
+### 1. Собрать читалку (`<manga-reader>`)
+```bash
+git clone https://github.com/nnmgrp/Manga-RUST-Viewer.git
+cd Manga-RUST-Viewer
+rustup target add wasm32-unknown-unknown
+cargo install trunk # если ещё не установлен
+trunk build --release
+cargo run --release -p embed-loader -- dist
+```
+После сборки появится папка `dist/` с файлом `embed.js`.
+
+### 2. Настроить и запустить сайт
+```bash
+git clone https://github.com/nnmgrp/Rusty-Manga-website.git
+cd Rusty-Manga-website
+cp .env.example .env
+```
+На Windows (PowerShell):
+```powershell
+Copy-Item .env.example .env
+```
+
+Проверь переменные в `.env`:
+```env
+BIND=127.0.0.1:3000
+DATABASE_URL=sqlite://data/site.db
+MEDIA_DIR=data/media
+LOG_DIR=data/logs
+MRV_DIST_DIR=../GLM_0.2.0/dist   # укажи путь к dist/ собранной читалки
+RUST_LOG=manga_site=info,tower_http=info
+COOKIE_SECURE=false               # true только за HTTPS (прокси / Cloudflare Tunnel)
+TRUST_PROXY=false                 # true за reverse-proxy / Cloudflare Tunnel
+PUBLIC_BASE_URL=                  # например https://manga.example.com для OG и /feed.xml
+```
+
+Запуск (миграции БД из `migrations/` применяются автоматически при старте):
+```bash
+cargo run            # режим разработки
+cargo run --release  # релизная сборка
+cargo test           # прогон тестов
+```
+По умолчанию сайт откроется на `http://127.0.0.1:3000`. Чтобы слушать локальную сеть, укажи `BIND=0.0.0.0:3000`.
+
+### Полезные CLI-команды
+```bash
+cargo run -- set-role <username> <user|mod|admin>   # выдать роль пользователю
+cargo run -- import <slug> <num> <folder> [title]   # импорт главы из папки
+cargo run -- rebuild-thumbs [--force]               # пересобрать миниатюры обложек
+cargo run -- backup [output_path]                   # горячий бэкап SQLite
+cargo run -- check-media [--prune]                  # найти (и удалить) осиротевшие/битые медиа
+```
+
+## Заметка тестерам
+
+- Это учебно-экспериментальный проект в активной разработке: возможны баги, неровности вёрстки и изменения поведения между обновлениями.
+- После `git pull` достаточно перезапустить сервер — новые миграции SQLite применятся сами.
+- Если после обновления осталась старая вёрстка или скрипты, сделай жёсткое обновление страницы / сбрось кеш браузера.
+- При проверке по локальному HTTP (`http://192.168.x.x:3000`) оставляй `COOKIE_SECURE=false`, иначе браузер не сохранит авторизацию.
+- Настройка разделов (форум, команды, ветки переводов, лимиты, режимы регистрации и инвайты) доступна администратору в `/admin?tab=settings`.
+- В баг-репортах по возможности указывай: устройство и браузер (телефон / планшет / ПК, ориентация), URL страницы, шаги воспроизведения и скриншот или короткое видео. Логи сервера сохраняются в `data/logs` (или каталог из `LOG_DIR`).
+
 ## To be done
 
 - CloudFlared мост (публикация сайта через Cloudflare Tunnel)
@@ -14,6 +81,7 @@
 
 ## Коммиты
 
+- `2f6e7e4` (2026-12-21) — Update README with description, To be done list and all commits
 - `6562d8a` (2026-12-21) — Fix shadowed mobile CSS cascade (2-col grid, search width) and admin forum touch scroll
 - `df4fdee` (2026-12-21) — Fix mobile layout, safe-area insets, iOS input zoom and touch targets
 - `bb2e3d6` (2026-12-21) — Stage D: translation branches, reader ?team isolation, team series creation and limits
