@@ -1,4 +1,7 @@
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -13,7 +16,149 @@ use sqlx::{FromRow, SqlitePool};
 use crate::routes::AppState;
 
 pub const SESSION_COOKIE_NAME: &str = "mrv_session";
-const SESSION_TTL_DAYS: i64 = 30;
+pub const USER_SESSION_TTL_SECS: i64 = 24 * 3600;
+pub const USER_REMEMBER_TTL_SECS: i64 = 30 * 86_400;
+pub const STAFF_SESSION_TTL_SECS: i64 = 12 * 3600;
+pub const STAFF_REMEMBER_TTL_SECS: i64 = 7 * 86_400;
+
+pub const LOGIN_IP_LIMIT: usize = 10;
+pub const LOGIN_USER_LIMIT: usize = 8;
+pub const LOGIN_WINDOW: Duration = Duration::from_secs(5 * 60);
+pub const REGISTER_IP_LIMIT: usize = 5;
+pub const REGISTER_WINDOW: Duration = Duration::from_secs(15 * 60);
+const RATE_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionPolicy {
+    pub ttl_secs: i64,
+    pub max_age_secs: Option<i64>,
+}
+
+pub fn session_policy(role: &str, remember: bool) -> SessionPolicy {
+    let is_staff = role == "admin" || role == "mod";
+    match (is_staff, remember) {
+        (true, false) => SessionPolicy {
+            ttl_secs: STAFF_SESSION_TTL_SECS,
+            max_age_secs: None,
+        },
+        (true, true) => SessionPolicy {
+            ttl_secs: STAFF_REMEMBER_TTL_SECS,
+            max_age_secs: Some(STAFF_REMEMBER_TTL_SECS),
+        },
+        (false, false) => SessionPolicy {
+            ttl_secs: USER_SESSION_TTL_SECS,
+            max_age_secs: None,
+        },
+        (false, true) => SessionPolicy {
+            ttl_secs: USER_REMEMBER_TTL_SECS,
+            max_age_secs: Some(USER_REMEMBER_TTL_SECS),
+        },
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct AuthRateLimiter {
+    inner: Arc<Mutex<RateLimiterState>>,
+}
+
+#[derive(Default)]
+struct RateLimiterState {
+    buckets: HashMap<String, RateBucket>,
+    last_prune: Option<Instant>,
+}
+
+struct RateBucket {
+    window: Duration,
+    hits: VecDeque<Instant>,
+}
+
+impl AuthRateLimiter {
+    pub fn allow_login(&self, ip: &str, username: &str) -> bool {
+        let now = Instant::now();
+        let norm_user = username.trim().to_lowercase();
+        let ip_key = format!("login:ip:{ip}");
+        let user_key = (!norm_user.is_empty()).then(|| format!("login:user:{norm_user}"));
+
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.maybe_prune(now);
+
+        if state.count_active(&ip_key, LOGIN_WINDOW, now) >= LOGIN_IP_LIMIT {
+            return false;
+        }
+        if let Some(ref uk) = user_key {
+            if state.count_active(uk, LOGIN_WINDOW, now) >= LOGIN_USER_LIMIT {
+                return false;
+            }
+        }
+
+        state.record(ip_key, LOGIN_WINDOW, now);
+        if let Some(uk) = user_key {
+            state.record(uk, LOGIN_WINDOW, now);
+        }
+        true
+    }
+
+    pub fn allow_register(&self, ip: &str) -> bool {
+        let now = Instant::now();
+        let ip_key = format!("register:ip:{ip}");
+
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        state.maybe_prune(now);
+
+        if state.count_active(&ip_key, REGISTER_WINDOW, now) >= REGISTER_IP_LIMIT {
+            return false;
+        }
+        state.record(ip_key, REGISTER_WINDOW, now);
+        true
+    }
+}
+
+impl RateLimiterState {
+    fn maybe_prune(&mut self, now: Instant) {
+        let due = self
+            .last_prune
+            .is_none_or(|t| now.saturating_duration_since(t) >= RATE_PRUNE_INTERVAL)
+            || self.buckets.len() > 2048;
+        if !due {
+            return;
+        }
+        self.last_prune = Some(now);
+        self.buckets.retain(|_, bucket| {
+            let window = bucket.window;
+            while bucket
+                .hits
+                .front()
+                .is_some_and(|t| now.saturating_duration_since(*t) >= window)
+            {
+                bucket.hits.pop_front();
+            }
+            !bucket.hits.is_empty()
+        });
+    }
+
+    fn count_active(&mut self, key: &str, window: Duration, now: Instant) -> usize {
+        let Some(bucket) = self.buckets.get_mut(key) else {
+            return 0;
+        };
+        while bucket
+            .hits
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= window)
+        {
+            bucket.hits.pop_front();
+        }
+        bucket.hits.len()
+    }
+
+    fn record(&mut self, key: String, window: Duration, now: Instant) {
+        let bucket = self.buckets.entry(key).or_insert_with(|| RateBucket {
+            window,
+            hits: VecDeque::new(),
+        });
+        bucket.window = window;
+        bucket.hits.push_back(now);
+    }
+}
 
 #[derive(Debug, Clone, FromRow)]
 pub struct AuthUser {
@@ -135,6 +280,15 @@ pub fn hash_password(password: &str) -> Result<String, String> {
         .map_err(|e| format!("Ошибка хеширования пароля: {e}"))
 }
 
+pub fn dummy_password_hash() -> &'static str {
+    static DUMMY: OnceLock<String> = OnceLock::new();
+    DUMMY.get_or_init(|| {
+        hash_password("mrv-timing-equalizer-never-matches-user-input").unwrap_or_else(|_| {
+            "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string()
+        })
+    })
+}
+
 pub fn verify_password(password: &str, hash: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(hash) else {
         return false;
@@ -188,11 +342,15 @@ pub fn verify_csrf_header(user: &AuthUser, headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
-pub async fn create_session(pool: &SqlitePool, user_id: i64) -> Result<(String, String), String> {
+pub async fn create_session(
+    pool: &SqlitePool,
+    user_id: i64,
+    ttl_secs: i64,
+) -> Result<(String, String), String> {
     let raw_token = random_hex(32);
     let token_hash = hash_token(&raw_token);
     let csrf_token = random_hex(24);
-    let ttl = format!("+{SESSION_TTL_DAYS} days");
+    let ttl = format!("+{} seconds", ttl_secs.max(1));
 
     sqlx::query(
         "INSERT INTO sessions (token_hash, user_id, csrf_token, expires_at)
@@ -209,6 +367,15 @@ pub async fn create_session(pool: &SqlitePool, user_id: i64) -> Result<(String, 
     Ok((raw_token, csrf_token))
 }
 
+pub async fn cleanup_expired_sessions(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query(
+        "DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
+    )
+    .execute(pool)
+    .await?;
+    Ok(res.rows_affected())
+}
+
 pub async fn delete_session_by_headers(pool: &SqlitePool, headers: &HeaderMap) {
     if let Some(raw) = extract_cookie(headers, SESSION_COOKIE_NAME) {
         let token_hash = hash_token(&raw);
@@ -219,12 +386,18 @@ pub async fn delete_session_by_headers(pool: &SqlitePool, headers: &HeaderMap) {
     }
 }
 
-pub fn build_session_cookie(raw_token: &str, secure: bool) -> HeaderValue {
-    let max_age = SESSION_TTL_DAYS * 86_400;
+pub fn build_session_cookie(
+    raw_token: &str,
+    secure: bool,
+    max_age_secs: Option<i64>,
+) -> HeaderValue {
+    let max_age = match max_age_secs {
+        Some(secs) => format!("; Max-Age={}", secs.max(0)),
+        None => String::new(),
+    };
     let sec = if secure { "; Secure" } else { "" };
-    let val = format!(
-        "{SESSION_COOKIE_NAME}={raw_token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{sec}"
-    );
+    let val =
+        format!("{SESSION_COOKIE_NAME}={raw_token}; HttpOnly; SameSite=Lax; Path=/{max_age}{sec}");
     HeaderValue::from_str(&val).expect("valid set-cookie header")
 }
 

@@ -13,11 +13,14 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use sqlx::SqlitePool;
 
+use crate::auth::AuthRateLimiter;
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: SqlitePool,
     pub media_dir: PathBuf,
     pub cookie_secure: bool,
+    pub rate_limiter: AuthRateLimiter,
 }
 
 pub struct HtmlTemplate<T>(pub T);

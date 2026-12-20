@@ -8,6 +8,8 @@ mod routes;
 
 use std::env;
 use std::fs;
+use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{header, HeaderValue};
@@ -59,10 +61,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    if !is_loopback_bind(&cfg.bind) && !cfg.cookie_secure {
+        tracing::warn!(
+            "ВНИМАНИЕ: сервер слушает не-loopback адрес '{}' с COOKIE_SECURE=false — \
+             для выкладки в сеть за HTTPS включите COOKIE_SECURE=true",
+            cfg.bind
+        );
+    }
+
+    match auth::cleanup_expired_sessions(&pool).await {
+        Ok(removed) if removed > 0 => {
+            tracing::info!("При старте очищено просроченных сессий: {removed}");
+        }
+        Ok(_) => {}
+        Err(err) => {
+            tracing::warn!("Не удалось очистить просроченные сессии при старте: {err}");
+        }
+    }
+
+    let cleanup_pool = pool.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(3600));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            match auth::cleanup_expired_sessions(&cleanup_pool).await {
+                Ok(removed) if removed > 0 => {
+                    tracing::info!("Очищено просроченных сессий: {removed}");
+                }
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!("Не удалось очистить просроченные сессии: {err}");
+                }
+            }
+        }
+    });
+
     let state = AppState {
         pool,
         media_dir: cfg.media_dir.clone(),
         cookie_secure: cfg.cookie_secure,
+        rate_limiter: auth::AuthRateLimiter::default(),
     };
 
     let upload_routes = Router::new()
@@ -198,8 +237,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("  Каталог:  http://{}/", cfg.bind);
     tracing::info!("  Админка:  http://{}/admin", cfg.bind);
     tracing::info!("  MRV dist: {}", cfg.mrv_dist_dir.display());
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
+}
+
+fn is_loopback_bind(bind: &str) -> bool {
+    if let Ok(addr) = bind.parse::<SocketAddr>() {
+        return addr.ip().is_loopback();
+    }
+    let host = bind
+        .rsplit_once(':')
+        .map(|(h, _)| h)
+        .unwrap_or(bind)
+        .trim_matches(|c| c == '[' || c == ']');
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 async fn mrv_cache_headers(req: Request, next: Next) -> Response {
