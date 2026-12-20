@@ -189,8 +189,6 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   display: flex;
   flex-direction: column;
   min-height: 100svh;
-  container-type: inline-size;
-  container-name: workspace;
   transition: margin-left 180ms ease;
 }
 .shell.sidebar-collapsed .workspace {
@@ -202,6 +200,10 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
   margin-left: 0;
   margin-right: auto;
 }
+.page-container, .detail-container {
+  container-type: inline-size;
+  container-name: workspace;
+}
 @media (min-width: 1680px) {
   .shell[data-align="auto"] .page-container,
   .shell[data-align="auto"] .detail-container,
@@ -211,7 +213,7 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 /* Topbar */
 .topbar {
   position: sticky; top: 0; z-index: 30; height: 60px; display: flex; align-items: center;
-  background: var(--panel-glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
 .topbar-inner { display: flex; align-items: center; gap: 12px; height: 100%; padding: 0 32px; }
