@@ -198,6 +198,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/admin", get(routes::admin::admin_page))
         .route(
+            "/admin/recompress-pages",
+            post(routes::admin::recompress_pages),
+        )
+        .route(
             "/admin/series/{id}/edit",
             get(routes::admin::edit_series_page),
         )

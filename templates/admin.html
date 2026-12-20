@@ -147,6 +147,14 @@
               <span>Или выберите несколько изображений (сортировка натуральная: 2.jpg до 10.jpg)</span>
               <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif">
             </label>
+            <label class="field">
+              <span>Сжатие страниц (строго WebP)</span>
+              <select name="compression_preset">
+                <option value="standard" selected>1200×1706 — обычная манга</option>
+                <option value="detailed">2000×3000 — детальная манга</option>
+                <option value="ultra">3500×4000 — сверхдетальная манга</option>
+              </select>
+            </label>
             <button type="submit" class="btn-primary">Загрузить главу</button>
           </form>
         {% endif %}
@@ -154,6 +162,26 @@
     </div>
 
     {% if !series.is_empty() %}
+      <section class="admin-card" style="margin-top:24px">
+        <h2>Сжатие текущих страниц в WebP</h2>
+        <form method="post" action="/admin/recompress-pages" class="admin-form" onsubmit="return confirm('Пережать все ранее загруженные страницы в WebP по выбранному пресету?')">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <div class="field-row">
+            <label class="field">
+              <span>Пресет масштабирования</span>
+              <select name="compression_preset">
+                <option value="standard" selected>1200×1706 — обычная манга</option>
+                <option value="detailed">2000×3000 — детальная манга</option>
+                <option value="ultra">3500×4000 — сверхдетальная манга</option>
+              </select>
+            </label>
+            <div class="field" style="justify-content:flex-end">
+              <button type="submit" class="btn-secondary" style="height:38px">Сжать все тайтлы</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
       <section class="admin-card" style="margin-top:24px">
         <h2>Загруженные тайтлы и главы</h2>
         <div class="admin-list">

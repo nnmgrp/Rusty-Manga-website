@@ -63,6 +63,7 @@ pub async fn run_import(
         "",
         "published",
         pages,
+        media::CompressionPreset::Standard,
     )
     .await?;
 

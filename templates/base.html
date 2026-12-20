@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="light" data-scroll-mode="inner">
+<html lang="ru" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,18 +7,12 @@
   <script>
     (function () {
       var pref = 'auto';
-      var scrollMode = 'inner';
       try {
         pref = localStorage.getItem('manga_site_theme') || 'auto';
-        var savedScroll = localStorage.getItem('manga_site_scroll_mode');
-        if (savedScroll === 'page' || savedScroll === 'inner') {
-          scrollMode = savedScroll;
-        }
       } catch (e) {}
       var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
       var eff = pref === 'auto' ? (dark ? 'dark' : 'light') : pref;
       document.documentElement.setAttribute('data-theme', eff);
-      document.documentElement.dataset.scrollMode = scrollMode;
     })();
   </script>
   <link rel="stylesheet" href="/static/site.css">
@@ -90,7 +84,6 @@
             <svg class="ic" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
           </button>
         </div>
-        <button type="button" class="scroll-mode-btn" data-scroll-mode-toggle aria-pressed="false" title="Внутри — фиксированный интерфейс без прыжков панели браузера; Страница — обычный скролл со скрытием адресной строки">Прокрутка: Внутри</button>
         {% if nav.is_logged_in %}
           <div class="sb-user">
             <a href="/account" class="sb-user-link" title="Аккаунт и безопасность">
@@ -215,7 +208,6 @@
               <span>Тёмная</span>
             </button>
           </div>
-          <button type="button" class="scroll-mode-btn" data-scroll-mode-toggle aria-pressed="false" title="Внутри — фиксированный интерфейс без прыжков панели браузера; Страница — обычный скролл со скрытием адресной строки">Прокрутка: Внутри</button>
         </div>
       </div>
     </dialog>

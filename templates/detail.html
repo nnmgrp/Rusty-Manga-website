@@ -44,9 +44,9 @@
             <p class="detail-alt">{{ series.alt_titles }}</p>
           {% endif %}
           <div class="detail-subline">
-            {% if let Some(y) = series.year %}<span>{{ y }}</span><span>·</span>{% endif %}
-            <span>{{ series.country }}</span><span>·</span>
-            <span>{{ status_label }}</span><span>·</span>
+            {% if let Some(y) = series.year %}<span>{{ y }}</span>{% endif %}
+            <span>{{ series.country }}</span>
+            <span>{{ status_label }}</span>
             <span>{{ format_label }}</span>
           </div>
         </div>

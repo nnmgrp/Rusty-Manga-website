@@ -76,6 +76,7 @@ html, body {
 button, input, select, textarea { font: inherit; color: inherit; }
 button { border: 0; background: none; padding: 0; cursor: pointer; }
 a { color: inherit; text-decoration: none; }
+a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .ic {
@@ -91,29 +92,28 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* App-shell */
-.shell { display: flex; min-height: 100vh; width: 100%; }
+.shell { display: flex; min-height: 100svh; width: 100%; }
 
 .sidebar {
-  position: sticky;
+  position: fixed;
   top: 0;
-  height: 100vh;
-  height: 100dvh;
-  max-height: 100dvh;
+  bottom: 0;
+  left: 0;
   overflow: hidden;
+  isolation: isolate;
+  transform: translateZ(0);
   overscroll-behavior: contain;
   width: var(--sidebar-w);
-  flex: 0 0 var(--sidebar-w);
   display: flex;
   flex-direction: column;
   background: var(--panel);
   border-right: 1px solid var(--border);
   padding: 14px 12px;
   z-index: 40;
-  transition: width 180ms ease, flex-basis 180ms ease, padding 180ms ease;
+  transition: width 180ms ease, padding 180ms ease;
 }
 .shell.sidebar-collapsed .sidebar {
   width: var(--sidebar-rail);
-  flex-basis: var(--sidebar-rail);
   padding: 14px 10px;
 }
 .sb-head { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 16px; min-height: 46px; }
@@ -132,8 +132,7 @@ a { color: inherit; text-decoration: none; }
 
 .shell.sidebar-collapsed .brand-text,
 .shell.sidebar-collapsed .nav-label,
-.shell.sidebar-collapsed .sb-theme-seg,
-.shell.sidebar-collapsed .scroll-mode-btn { display: none; }
+.shell.sidebar-collapsed .sb-theme-seg { display: none; }
 .shell.sidebar-collapsed .sb-head { flex-direction: column; gap: 10px; padding-bottom: 12px; }
 
 .sb-nav { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
@@ -181,78 +180,21 @@ a { color: inherit; text-decoration: none; }
 }
 .seg-btn .ic { width: 15px; height: 15px; }
 .seg-btn.active { background: var(--panel-solid); color: var(--text); box-shadow: var(--shadow-sm); }
-.scroll-mode-btn {
-  width: 100%; height: 32px; padding: 0 10px; border-radius: 10px;
-  border: 1px solid var(--border); background: var(--surface); color: var(--muted);
-  font-size: 12.5px; font-weight: 500; text-align: center; white-space: nowrap;
-}
-.scroll-mode-btn:hover { background: var(--surface-hover); color: var(--text); }
-.scroll-mode-btn.is-page { background: var(--accent-soft); border-color: transparent; color: var(--accent-strong); font-weight: 600; }
-
-/* Scroll modes: inner app-shell vs document page scroll */
-html[data-scroll-mode="inner"],
-html[data-scroll-mode="inner"] body {
-  height: 100%;
-  overflow: hidden;
-  overscroll-behavior: none;
-}
-html[data-scroll-mode="inner"] .shell {
-  height: 100%;
-  max-height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-html[data-scroll-mode="inner"] .sidebar {
-  position: relative;
-  height: 100%;
-  max-height: 100%;
-  overflow: hidden;
-}
-html[data-scroll-mode="inner"] .sb-nav {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-html[data-scroll-mode="inner"] .workspace {
-  height: 100%;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-}
-
-html[data-scroll-mode="page"],
-html[data-scroll-mode="page"] body {
-  height: auto;
-  overflow-x: clip;
-  overflow-y: auto;
-}
-html[data-scroll-mode="page"] .sidebar {
-  position: fixed;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  height: auto;
-  max-height: none;
-  overflow: hidden;
-}
-html[data-scroll-mode="page"] .workspace {
-  margin-left: var(--sidebar-w);
-  transition: margin-left 180ms ease;
-}
-html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace {
-  margin-left: var(--sidebar-rail);
-}
 
 /* Workspace & wide container */
 .workspace {
   flex: 1 1 0%;
   min-width: 0;
+  margin-left: var(--sidebar-w);
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  min-height: 100svh;
   container-type: inline-size;
   container-name: workspace;
+  transition: margin-left 180ms ease;
+}
+.shell.sidebar-collapsed .workspace {
+  margin-left: var(--sidebar-rail);
 }
 .page-container, .detail-container, .topbar-inner {
   width: 100%;
@@ -336,7 +278,7 @@ html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace {
 .detail-head { display: flex; flex-direction: column; gap: 6px; }
 .detail-title { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.24; letter-spacing: -0.02em; }
 .detail-alt { margin: 0; font-size: 13px; color: var(--muted); }
-.detail-subline { font-size: 12.5px; color: var(--faint); display: flex; flex-wrap: wrap; gap: 6px; font-variant-numeric: tabular-nums; }
+.detail-subline { font-size: 12.5px; color: var(--faint); display: flex; flex-wrap: wrap; gap: 2px 10px; font-variant-numeric: tabular-nums; }
 .detail-actions { display: flex; gap: 8px; }
 
 .btn-primary {
@@ -554,7 +496,6 @@ html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace {
 }
 .mobile-menu-label { font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .mobile-theme-seg .seg-btn { height: 36px; gap: 6px; font-size: 13px; font-weight: 500; }
-.mobile-menu-theme .scroll-mode-btn { height: 36px; font-size: 13px; }
 @media (min-width: 769px) {
   .mobile-menu-dialog { display: none !important; }
 }
@@ -578,9 +519,9 @@ html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace {
 @media (max-width: 768px) {
   .sidebar { display: none; }
   .mobile-nav { display: flex; }
-  .workspace { padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
-  html[data-scroll-mode="page"] .workspace,
-  html[data-scroll-mode="page"] .shell.sidebar-collapsed .workspace { margin-left: 0; }
+  .workspace,
+  .shell.sidebar-collapsed .workspace { margin-left: 0; padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
+  .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   .topbar-inner { padding: 0 16px; }
   .catalog-topbar { height: auto; min-height: 60px; }
   .catalog-filters { flex-wrap: wrap; gap: 8px; padding: 10px 16px; }

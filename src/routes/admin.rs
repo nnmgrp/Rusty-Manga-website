@@ -51,6 +51,16 @@ pub struct AdminQuery {
     pub ok: String,
     #[serde(default)]
     pub err: String,
+    #[serde(default)]
+    pub msg: String,
+}
+
+#[derive(Deserialize)]
+pub struct RecompressForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub compression_preset: String,
 }
 
 #[allow(dead_code)]
@@ -137,9 +147,11 @@ pub async fn admin_page(
 
     let notice_ok = match q.ok.as_str() {
         "series" => "Тайтл создан.".to_string(),
-        "chapter" => "Глава загружена и сохранена.".to_string(),
+        "chapter" => "Глава загружена и сжата в WebP.".to_string(),
         "status" => "Статус обновлён.".to_string(),
         "deleted" => "Удалено.".to_string(),
+        "recompress" if !q.msg.is_empty() => q.msg,
+        "recompress" => "Сжатие страниц завершено.".to_string(),
         _ => String::new(),
     };
 
@@ -336,6 +348,7 @@ pub async fn upload_chapter(
     let mut title = String::new();
     let mut translator = String::new();
     let mut status = "published".to_string();
+    let mut preset_str = "standard".to_string();
     let mut archive_bytes: Option<Vec<u8>> = None;
     let mut raw_images: Vec<RawUploadFile> = Vec::new();
 
@@ -366,6 +379,7 @@ pub async fn upload_chapter(
             "title" => title = field.text().await.unwrap_or_default(),
             "translator" => translator = field.text().await.unwrap_or_default(),
             "status" => status = field.text().await.unwrap_or_default(),
+            "compression_preset" => preset_str = field.text().await.unwrap_or_default(),
             "_csrf" => csrf_token = field.text().await.unwrap_or_default().trim().to_string(),
             _ => {}
         }
@@ -394,6 +408,9 @@ pub async fn upload_chapter(
         }
     };
 
+    let preset =
+        media::CompressionPreset::parse(&preset_str).unwrap_or(media::CompressionPreset::Standard);
+
     match media::create_chapter_with_pages(
         &state.pool,
         &state.media_dir,
@@ -404,10 +421,44 @@ pub async fn upload_chapter(
         &translator,
         &status,
         pages,
+        preset,
     )
     .await
     {
         Ok(_) => Redirect::to("/admin?ok=chapter").into_response(),
+        Err(err) => redirect_err(&err),
+    }
+}
+
+pub async fn recompress_pages(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<RecompressForm>,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&admin, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let Some(preset) = media::CompressionPreset::parse(&form.compression_preset) else {
+        return redirect_err("Неверный пресет сжатия");
+    };
+    match media::recompress_all_pages(&state.pool, &state.media_dir, preset).await {
+        Ok(summary) => {
+            let saved_mb = summary.saved_bytes() as f64 / (1024.0 * 1024.0);
+            let msg = format!(
+                "Готово ({}): пережато {}, пропущено {}, ошибок {}, экономия {:.2} МБ.",
+                preset.label(),
+                summary.recompressed,
+                summary.skipped,
+                summary.errors,
+                saved_mb
+            );
+            let encoded = url_encode(&msg);
+            Redirect::to(&format!("/admin?ok=recompress&msg={encoded}")).into_response()
+        }
         Err(err) => redirect_err(&err),
     }
 }
@@ -880,7 +931,7 @@ fn redirect_err(msg: &str) -> Response {
     redirect_err_to("/admin", msg)
 }
 
-fn redirect_err_to(back: &str, msg: &str) -> Response {
+fn url_encode(msg: &str) -> String {
     let mut encoded = String::with_capacity(msg.len() * 2);
     for b in msg.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -889,5 +940,10 @@ fn redirect_err_to(back: &str, msg: &str) -> Response {
             encoded.push_str(&format!("%{b:02X}"));
         }
     }
+    encoded
+}
+
+fn redirect_err_to(back: &str, msg: &str) -> Response {
+    let encoded = url_encode(msg);
     Redirect::to(&format!("{back}?err={encoded}")).into_response()
 }

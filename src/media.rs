@@ -3,9 +3,150 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use image::ImageReader;
+use image::imageops::FilterType;
+use image::{ImageReader, Limits};
+use image_webp::{ColorType as WebpColorType, EncoderParams, WebPEncoder};
 use sqlx::SqlitePool;
 use zip::ZipArchive;
+
+pub const WEBP_LOSSY_QUALITY: u8 = 90;
+const MAX_WEBP_DIM: u32 = 16_383;
+const MAX_PAGE_DECODE_DIM: u32 = 16_384;
+const MAX_PAGE_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompressionPreset {
+    Standard,
+    Detailed,
+    Ultra,
+}
+
+impl CompressionPreset {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "standard" | "normal" | "1200x1706" => Some(Self::Standard),
+            "detailed" | "2000x3000" => Some(Self::Detailed),
+            "ultra" | "3500x4000" => Some(Self::Ultra),
+            _ => None,
+        }
+    }
+
+    pub fn bounds(self) -> (u32, u32) {
+        match self {
+            Self::Standard => (1200, 1706),
+            Self::Detailed => (2000, 3000),
+            Self::Ultra => (3500, 4000),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standard => "1200×1706 (обычная манга)",
+            Self::Detailed => "2000×3000 (детальная манга)",
+            Self::Ultra => "3500×4000 (сверхдетальная манга)",
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RecompressSummary {
+    pub recompressed: usize,
+    pub skipped: usize,
+    pub errors: usize,
+    pub orig_bytes: u64,
+    pub new_bytes: u64,
+}
+
+impl RecompressSummary {
+    pub fn saved_bytes(&self) -> i128 {
+        i128::from(self.orig_bytes) - i128::from(self.new_bytes)
+    }
+}
+
+/// Вычисляет целевые размеры страницы без апскейла:
+/// - обычная страница: вписывается в `max_w x max_h`;
+/// - горизонтальный разворот (`w > h`): вписывается в `(max_w * 2) x max_h`;
+/// - длинная вебтун-полоса (`h > w * 2.5`): ограничивается только по ширине `max_w` (и `MAX_WEBP_DIM` по высоте).
+pub fn compute_page_target_size(w: u32, h: u32, preset: CompressionPreset) -> (u32, u32) {
+    if w == 0 || h == 0 {
+        return (w, h);
+    }
+    let (base_w, base_h) = preset.bounds();
+    let (max_w, max_h) = if (h as f64) > (w as f64) * 2.5 {
+        (base_w, MAX_WEBP_DIM)
+    } else if w > h {
+        (base_w.saturating_mul(2).min(MAX_WEBP_DIM), base_h)
+    } else {
+        (base_w, base_h)
+    };
+    if w <= max_w && h <= max_h {
+        return (w, h);
+    }
+    let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
+    let tw = ((w as f64 * scale).round() as u32).clamp(1, max_w.min(MAX_WEBP_DIM));
+    let th = ((h as f64 * scale).round() as u32).clamp(1, max_h.min(MAX_WEBP_DIM));
+    (tw, th)
+}
+
+/// Декодирует страницу, уменьшает под выбранный пресет (без апскейла) и строго кодирует в lossy WebP.
+pub fn encode_page_to_webp(
+    bytes: &[u8],
+    preset: CompressionPreset,
+) -> Result<(Vec<u8>, u32, u32), String> {
+    if bytes.is_empty() {
+        return Err("Файл страницы пуст".to_string());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_PAGE_DECODE_DIM);
+    limits.max_image_height = Some(MAX_PAGE_DECODE_DIM);
+    limits.max_alloc = Some(MAX_PAGE_DECODE_ALLOC_BYTES);
+
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Не удалось определить формат изображения: {e}"))?;
+    if reader.format().is_none() {
+        return Err("Неизвестный или повреждённый формат изображения".to_string());
+    }
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .map_err(|e| format!("Не удалось декодировать изображение: {e}"))?;
+    let (w, h) = (decoded.width(), decoded.height());
+    if w == 0 || h == 0 {
+        return Err("Изображение имеет нулевые размеры".to_string());
+    }
+
+    let (tw, th) = compute_page_target_size(w, h, preset);
+    let prepared = if tw != w || th != h {
+        decoded.resize_exact(tw, th, FilterType::Lanczos3)
+    } else {
+        decoded
+    };
+
+    let (out_w, out_h) = (prepared.width(), prepared.height());
+    let mut out = Vec::with_capacity((bytes.len() / 2).max(4096));
+    let mut params = EncoderParams::default();
+    params.use_lossy = true;
+    params.lossy_quality = WEBP_LOSSY_QUALITY;
+
+    let mut encoder = WebPEncoder::new(&mut out);
+    encoder.set_params(params);
+    if prepared.color().has_alpha() {
+        let rgba = prepared.to_rgba8();
+        encoder
+            .encode(rgba.as_raw(), out_w, out_h, WebpColorType::Rgba8)
+            .map_err(|e| format!("Ошибка кодирования WebP: {e}"))?;
+    } else {
+        let rgb = prepared.to_rgb8();
+        encoder
+            .encode(rgb.as_raw(), out_w, out_h, WebpColorType::Rgb8)
+            .map_err(|e| format!("Ошибка кодирования WebP: {e}"))?;
+    }
+    if out.len() < 12 || &out[0..4] != b"RIFF" || &out[8..12] != b"WEBP" {
+        return Err("Кодировщик вернул некорректный WebP".to_string());
+    }
+    Ok((out, out_w, out_h))
+}
 
 pub struct RawUploadFile {
     pub name: String,
@@ -31,14 +172,6 @@ pub fn allowed_image_ext(filename: &str) -> Option<&'static str> {
         "gif" => Some("gif"),
         _ => None,
     }
-}
-
-pub fn probe_dimensions(bytes: &[u8]) -> Option<(i64, i64)> {
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let (w, h) = reader.into_dimensions().ok()?;
-    (w > 0 && h > 0).then_some((w as i64, h as i64))
 }
 
 /// Натуральное сравнение строк: `2.jpg` идёт перед `10.jpg`, `01.png` перед `2.png`.
@@ -162,7 +295,7 @@ pub fn save_series_cover(
     Ok(rel)
 }
 
-/// Создаёт запись главы, сохраняет страницы на диск и фиксирует их размеры в `chapter_pages`.
+/// Создаёт запись главы, пережимает страницы в WebP по пресету и сохраняет их размеры в `chapter_pages`.
 pub async fn create_chapter_with_pages(
     pool: &SqlitePool,
     media_dir: &Path,
@@ -173,6 +306,7 @@ pub async fn create_chapter_with_pages(
     translator: &str,
     status: &str,
     pages: Vec<RawUploadFile>,
+    preset: CompressionPreset,
 ) -> Result<i64, String> {
     if pages.is_empty() {
         return Err("Нет страниц для сохранения".to_string());
@@ -182,6 +316,18 @@ pub async fn create_chapter_with_pages(
     } else {
         "published"
     };
+
+    let encoded_pages: Vec<(Vec<u8>, u32, u32)> = tokio::task::spawn_blocking(move || {
+        let mut out = Vec::with_capacity(pages.len());
+        for file in pages {
+            let encoded = encode_page_to_webp(&file.bytes, preset)
+                .map_err(|e| format!("{}: {e}", file.name))?;
+            out.push(encoded);
+        }
+        Ok::<_, String>(out)
+    })
+    .await
+    .map_err(|e| format!("Ошибка фонового сжатия страниц: {e}"))??;
 
     let mut tx = pool
         .begin()
@@ -210,26 +356,22 @@ pub async fn create_chapter_with_pages(
         return Err(format!("Не удалось создать папку главы: {err}"));
     }
 
-    let mut saved: Vec<SavedPage> = Vec::with_capacity(pages.len());
-    for (idx, file) in pages.into_iter().enumerate() {
-        let ext = allowed_image_ext(&file.name).unwrap_or("jpg");
+    let mut saved: Vec<SavedPage> = Vec::with_capacity(encoded_pages.len());
+    for (idx, (webp_bytes, width, height)) in encoded_pages.into_iter().enumerate() {
         let page_index = (idx + 1) as i64;
-        let filename = format!("{page_index:03}.{ext}");
+        let filename = format!("{page_index:03}.webp");
         let rel_path = format!("{chapter_rel_dir}/{filename}");
         let abs_path = chapter_abs_dir.join(&filename);
-        if let Err(err) = fs::write(&abs_path, &file.bytes) {
+        if let Err(err) = fs::write(&abs_path, &webp_bytes) {
             let _ = fs::remove_dir_all(&chapter_abs_dir);
             let _ = tx.rollback().await;
             return Err(format!("Ошибка записи страницы {filename}: {err}"));
         }
-        let (width, height) = probe_dimensions(&file.bytes)
-            .map(|(w, h)| (Some(w), Some(h)))
-            .unwrap_or((None, None));
         saved.push(SavedPage {
             page_index,
             rel_path,
-            width,
-            height,
+            width: Some(width as i64),
+            height: Some(height as i64),
         });
     }
 
@@ -326,5 +468,181 @@ pub fn slugify(input: &str) -> String {
         "series".to_string()
     } else {
         trimmed
+    }
+}
+
+fn webp_rel_path(rel: &str) -> Option<String> {
+    let clean = crate::thumbs::safe_media_rel(rel)?;
+    let (dir, filename) = match clean.rsplit_once('/') {
+        Some((d, f)) => (Some(d), f),
+        None => (None, clean.as_str()),
+    };
+    let stem = filename
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(filename);
+    if stem.is_empty() || stem == "." || stem == ".." {
+        return None;
+    }
+    Some(match dir {
+        Some(d) => format!("{d}/{stem}.webp"),
+        None => format!("{stem}.webp"),
+    })
+}
+
+/// Пережимает все существующие страницы в WebP под выбранный пресет.
+/// Уже готовые `.webp` файлы, не превышающие границы пресета, пропускаются (идемпотентно).
+pub async fn recompress_all_pages(
+    pool: &SqlitePool,
+    media_dir: &Path,
+    preset: CompressionPreset,
+) -> Result<RecompressSummary, String> {
+    let rows: Vec<(i64, String, Option<i64>, Option<i64>)> =
+        sqlx::query_as("SELECT id, file_path, width, height FROM chapter_pages ORDER BY id ASC")
+            .fetch_all(pool)
+            .await
+            .map_err(|e| format!("Ошибка чтения списка страниц из БД: {e}"))?;
+
+    let mut summary = RecompressSummary::default();
+    for (page_id, raw_rel, db_w, db_h) in rows {
+        let Some(old_rel) = crate::thumbs::safe_media_rel(&raw_rel) else {
+            summary.errors += 1;
+            continue;
+        };
+        let Some(new_rel) = webp_rel_path(&old_rel) else {
+            summary.errors += 1;
+            continue;
+        };
+        let is_already_webp = old_rel.to_ascii_lowercase().ends_with(".webp");
+        if is_already_webp {
+            if let (Some(w), Some(h)) = (db_w, db_h) {
+                if w > 0 && h > 0 {
+                    let (wu, hu) = (w as u32, h as u32);
+                    if compute_page_target_size(wu, hu, preset) == (wu, hu) {
+                        summary.skipped += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let old_abs = media_dir.join(&old_rel);
+        let new_abs = media_dir.join(&new_rel);
+        let old_abs_for_task = old_abs.clone();
+        let new_abs_for_task = new_abs.clone();
+        let job = tokio::task::spawn_blocking(move || -> Result<(u64, u64, u32, u32), String> {
+            let src_bytes =
+                fs::read(&old_abs_for_task).map_err(|e| format!("Ошибка чтения файла: {e}"))?;
+            let orig_len = src_bytes.len() as u64;
+            let (webp_bytes, out_w, out_h) = encode_page_to_webp(&src_bytes, preset)?;
+            let new_len = webp_bytes.len() as u64;
+            let tmp_path = new_abs_for_task.with_extension("webp.tmp");
+            fs::write(&tmp_path, &webp_bytes)
+                .map_err(|e| format!("Ошибка записи временного файла: {e}"))?;
+            if let Err(err) = fs::rename(&tmp_path, &new_abs_for_task) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("Ошибка переименования файла: {err}"));
+            }
+            Ok((orig_len, new_len, out_w, out_h))
+        })
+        .await;
+
+        let Ok(Ok((orig_len, new_len, out_w, out_h))) = job else {
+            summary.errors += 1;
+            continue;
+        };
+
+        let update_res = sqlx::query(
+            "UPDATE chapter_pages SET file_path = ?, width = ?, height = ? WHERE id = ?",
+        )
+        .bind(&new_rel)
+        .bind(out_w as i64)
+        .bind(out_h as i64)
+        .bind(page_id)
+        .execute(pool)
+        .await;
+
+        if update_res.is_err() {
+            if new_rel != old_rel {
+                let _ = fs::remove_file(&new_abs);
+            }
+            summary.errors += 1;
+            continue;
+        }
+        if new_rel != old_rel {
+            let _ = fs::remove_file(&old_abs);
+        }
+        summary.recompressed += 1;
+        summary.orig_bytes += orig_len;
+        summary.new_bytes += new_len;
+    }
+
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageFormat, RgbImage};
+
+    #[test]
+    fn preset_parse_and_target_size_rules() {
+        assert_eq!(
+            CompressionPreset::parse("standard"),
+            Some(CompressionPreset::Standard)
+        );
+        assert_eq!(
+            CompressionPreset::parse("detailed"),
+            Some(CompressionPreset::Detailed)
+        );
+        assert_eq!(
+            CompressionPreset::parse("ultra"),
+            Some(CompressionPreset::Ultra)
+        );
+        assert_eq!(CompressionPreset::parse("unknown"), None);
+
+        // Обычная страница: уменьшается до границ пресета без апскейла.
+        assert_eq!(
+            compute_page_target_size(2400, 3412, CompressionPreset::Standard),
+            (1200, 1706)
+        );
+        assert_eq!(
+            compute_page_target_size(800, 1200, CompressionPreset::Standard),
+            (800, 1200)
+        );
+        // Горизонтальный разворот: ширина ограничена 2*max_w при сохранении высоты max_h.
+        assert_eq!(
+            compute_page_target_size(4000, 2800, CompressionPreset::Standard),
+            (2400, 1680)
+        );
+        // Длинная вебтун-полоса: ограничивается по ширине, не сжимается до 170px.
+        let (tw, th) = compute_page_target_size(1600, 8000, CompressionPreset::Standard);
+        assert_eq!(tw, 1200);
+        assert_eq!(th, 6000);
+    }
+
+    #[test]
+    fn encode_page_to_webp_produces_valid_lossy_webp() {
+        let mut img = RgbImage::new(600, 900);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            let v = (((x * 3 + y * 5) % 256) as u8).wrapping_mul(1);
+            *p = image::Rgb([v, 255 - v, ((x ^ y) % 256) as u8]);
+        }
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .expect("encode test png");
+
+        let (webp, w, h) = encode_page_to_webp(&png_bytes, CompressionPreset::Standard)
+            .expect("encode lossy webp");
+        assert_eq!((w, h), (600, 900));
+        assert!(webp.len() >= 12);
+        assert_eq!(&webp[0..4], b"RIFF");
+        assert_eq!(&webp[8..12], b"WEBP");
+        assert!(webp.len() < png_bytes.len());
+        let decoded = ImageReader::new(Cursor::new(&webp))
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .expect("decode produced webp");
+        assert_eq!((decoded.width(), decoded.height()), (600, 900));
     }
 }

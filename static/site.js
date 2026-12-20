@@ -3,40 +3,7 @@
 
   var THEME_KEY = "manga_site_theme";
   var SIDEBAR_KEY = "manga_site_sidebar_collapsed";
-  var SCROLL_MODE_KEY = "manga_site_scroll_mode";
   var darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
-
-  function normalizeScrollMode(val) {
-    return val === "page" ? "page" : "inner";
-  }
-
-  function applyScrollMode(mode) {
-    var eff = normalizeScrollMode(mode);
-    document.documentElement.dataset.scrollMode = eff;
-    var isPage = eff === "page";
-    document.querySelectorAll("[data-scroll-mode-toggle]").forEach(function (btn) {
-      btn.textContent = isPage ? "Прокрутка: Страница" : "Прокрутка: Внутри";
-      btn.setAttribute("aria-pressed", isPage ? "true" : "false");
-      btn.classList.toggle("is-page", isPage);
-    });
-  }
-
-  var savedScrollMode = "inner";
-  try {
-    savedScrollMode = normalizeScrollMode(localStorage.getItem(SCROLL_MODE_KEY));
-  } catch (e) {}
-  applyScrollMode(savedScrollMode);
-
-  document.querySelectorAll("[data-scroll-mode-toggle]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var cur = normalizeScrollMode(document.documentElement.dataset.scrollMode);
-      var next = cur === "page" ? "inner" : "page";
-      try {
-        localStorage.setItem(SCROLL_MODE_KEY, next);
-      } catch (e) {}
-      applyScrollMode(next);
-    });
-  });
 
   function applyTheme(pref) {
     var eff = pref === "auto" ? (darkMedia.matches ? "dark" : "light") : pref;
