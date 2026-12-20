@@ -13,6 +13,9 @@
     {% if teams_disabled_banner %}
       <div class="notice err">Раздел команд сейчас выключен для пользователей — его видят только администраторы.</div>
     {% endif %}
+    {% if is_banned %}
+      <div class="notice err">Команда заблокирована администратором.</div>
+    {% endif %}
     {% if !notice_ok.is_empty() %}
       <div class="notice ok">{{ notice_ok }}</div>
     {% endif %}
@@ -20,19 +23,54 @@
       <div class="notice err">{{ notice_err }}</div>
     {% endif %}
 
-    <section class="admin-card team-hero">
-      <span class="forum-avatar team-hero-avatar" aria-hidden="true">
-        {% if !team_avatar_url.is_empty() %}
-          <img src="{{ team_avatar_url }}" alt="" class="avatar-img">
-        {% else %}
-          {{ team_initial }}
-        {% endif %}
-      </span>
-      <div class="profile-info">
-        <h1 class="profile-name">{{ team_name }}</h1>
-        <div class="profile-handle">Участников: {{ member_count }} · Тайтлов: {{ series_count }}</div>
-        {% if !team_description.is_empty() %}
-          <p class="profile-bio">{{ team_description }}</p>
+    <section class="admin-card team-hero {% if !team_banner_url.is_empty() %}has-banner{% endif %}">
+      {% if !team_banner_url.is_empty() %}
+        <img src="{{ team_banner_url }}" alt="" class="team-hero-bg" style="opacity: {{ banner_opacity_css }};" aria-hidden="true">
+        <div class="team-hero-scrim" aria-hidden="true"></div>
+      {% endif %}
+
+      <div class="team-hero-inner">
+        <span class="forum-avatar team-hero-avatar" aria-hidden="true">
+          {% if !team_avatar_url.is_empty() %}
+            <img src="{{ team_avatar_url }}" alt="" class="avatar-img">
+          {% else %}
+            {{ team_initial }}
+          {% endif %}
+        </span>
+
+        <div class="profile-info">
+          <div class="team-hero-title-row">
+            <h1 class="profile-name">{{ team_name }}</h1>
+            {% if is_banned %}
+              <span class="draft-badge" style="color:var(--danger);border-color:var(--danger)">Заблокирована</span>
+            {% endif %}
+          </div>
+          <div class="profile-handle">Участников: {{ member_count }} · Тайтлов: {{ series_count }}</div>
+          {% if !team_description.is_empty() %}
+            <p class="profile-bio">{{ team_description }}</p>
+          {% endif %}
+          {% if !website_url.is_empty() || !telegram_url.is_empty() %}
+            <div class="team-hero-links">
+              {% if !website_url.is_empty() %}
+                <a href="{{ website_url }}" target="_blank" rel="noopener noreferrer" class="team-link-pill">
+                  <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                  <span>Сайт</span>
+                </a>
+              {% endif %}
+              {% if !telegram_url.is_empty() %}
+                <a href="{{ telegram_url }}" target="_blank" rel="noopener noreferrer" class="team-link-pill">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+                  <span>Telegram</span>
+                </a>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+
+        {% if can_manage %}
+          <a href="/team/{{ team_slug }}/settings" class="team-gear-btn" title="Настройки команды" aria-label="Настройки команды">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </a>
         {% endif %}
       </div>
     </section>
@@ -45,7 +83,7 @@
 
     {% if active_tab == "library" %}
       {% if can_edit_content && !available_series.is_empty() %}
-        <section class="admin-card" style="margin-bottom:18px">
+        <section class="admin-card" style="margin-bottom:18px;max-width:960px">
           <form method="post" action="/team/{{ team_slug }}/series/add" class="field-row" style="align-items:flex-end">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
             <label class="field" style="flex:1 1 260px">
@@ -163,75 +201,85 @@
         </section>
       </div>
     {% else %}
-      <div class="admin-grid">
-        <section class="admin-card">
+      <section class="admin-card team-members-card">
+        <div class="team-members-head">
           <h2>Участники ({{ member_count }})</h2>
-          <div class="chapter-list">
-            {% for m in members %}
-              <div class="chapter-row">
-                <a href="/u/{{ m.username }}" class="forum-author-inline" style="flex:1 1 auto">
-                  <span class="forum-avatar forum-avatar-sm forum-avatar-circle" aria-hidden="true">
-                    {% if !m.avatar_url.is_empty() %}
-                      <img src="{{ m.avatar_url }}" alt="" class="avatar-img">
+          {% if can_manage %}
+            <form method="post" action="/team/{{ team_slug }}/members/add" class="team-add-member-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <input type="text" name="username" required placeholder="Имя пользователя" class="team-inline-input">
+              <select name="role" class="team-inline-select" aria-label="Роль">
+                <option value="editor">Редактор</option>
+                <option value="member">Участник</option>
+              </select>
+              <button type="submit" class="btn-secondary" style="height:36px">Добавить</button>
+            </form>
+          {% endif %}
+        </div>
+
+        <div class="team-members-list">
+          {% for m in members %}
+            <div class="team-member-row">
+              <a href="/u/{{ m.username }}" class="forum-author-inline" style="flex:1 1 auto;min-width:0">
+                <span class="forum-avatar forum-avatar-sm forum-avatar-circle" aria-hidden="true">
+                  {% if !m.avatar_url.is_empty() %}
+                    <img src="{{ m.avatar_url }}" alt="" class="avatar-img">
+                  {% else %}
+                    {{ m.initial }}
+                  {% endif %}
+                </span>
+                <span class="forum-author-name">{{ m.display_name }}</span>
+                <span class="forum-role-badge">{{ m.role_label }}</span>
+              </a>
+              <span class="chapter-meta">{{ m.joined_short }}</span>
+
+              {% if can_manage && !m.is_owner %}
+                <details class="forum-kebab">
+                  <summary class="forum-kebab-btn" aria-label="Действия с участником" title="Управление участником">
+                    <svg class="ic" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+                  </summary>
+                  <div class="forum-kebab-menu">
+                    {% if !m.is_editor %}
+                      <form method="post" action="/team/{{ team_slug }}/members/{{ m.user_id }}/role">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                        <input type="hidden" name="role" value="editor">
+                        <button type="submit" class="forum-kebab-item">
+                          <svg class="ic" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+                          <span>Повысить до редактора</span>
+                        </button>
+                      </form>
                     {% else %}
-                      {{ m.initial }}
+                      <form method="post" action="/team/{{ team_slug }}/members/{{ m.user_id }}/role">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                        <input type="hidden" name="role" value="member">
+                        <button type="submit" class="forum-kebab-item">
+                          <svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                          <span>Сделать участником</span>
+                        </button>
+                      </form>
                     {% endif %}
-                  </span>
-                  <span class="forum-author-name">{{ m.display_name }}</span>
-                  <span class="forum-role-badge">{{ m.role_label }}</span>
-                </a>
-                <span class="chapter-meta">{{ m.joined_short }}</span>
-                {% if can_manage && !m.is_owner %}
-                  <form method="post" action="/team/{{ team_slug }}/members/{{ m.user_id }}/remove">
-                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                    <button type="submit" class="text-btn danger">Удалить</button>
-                  </form>
-                {% endif %}
-              </div>
-            {% endfor %}
-          </div>
-        </section>
-
-        {% if can_manage %}
-          <section class="admin-card">
-            <h2>Управление командой</h2>
-            <form method="post" action="/team/{{ team_slug }}/members/add" class="admin-form">
-              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-              <div class="field-row">
-                <label class="field">
-                  <span>Имя пользователя</span>
-                  <input type="text" name="username" required placeholder="username">
-                </label>
-                <label class="field">
-                  <span>Роль</span>
-                  <select name="role">
-                    <option value="editor">Редактор</option>
-                    <option value="member">Участник</option>
-                  </select>
-                </label>
-              </div>
-              <button type="submit" class="btn-secondary" style="height:36px">Добавить участника</button>
-            </form>
-
-            <hr style="border:0;border-top:1px solid var(--border);margin:18px 0">
-
-            <form method="post" action="/team/{{ team_slug }}/settings" class="admin-form">
-              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-              <label class="field">
-                <span>Название</span>
-                <input type="text" name="name" required minlength="2" maxlength="64" value="{{ team_name }}">
-              </label>
-              <label class="field">
-                <span>Описание</span>
-                <textarea name="description" rows="3" maxlength="600">{{ team_description }}</textarea>
-              </label>
-              <div>
-                <button type="submit" class="btn-primary forum-composer-submit">Сохранить</button>
-              </div>
-            </form>
-          </section>
-        {% endif %}
-      </div>
+                    <form method="post" action="/team/{{ team_slug }}/members/{{ m.user_id }}/role" onsubmit="return confirm('Передать лидерство команды пользователю {{ m.display_name }}?')">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <input type="hidden" name="role" value="owner">
+                      <button type="submit" class="forum-kebab-item">
+                        <svg class="ic" viewBox="0 0 24 24"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7z"/></svg>
+                        <span>Передать лидерство</span>
+                      </button>
+                    </form>
+                    <form method="post" action="/team/{{ team_slug }}/members/{{ m.user_id }}/remove" onsubmit="return confirm('Удалить {{ m.display_name }} из команды?')">
+                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                      <button type="submit" class="forum-kebab-item is-danger">
+                        <svg class="ic" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+                        <span>Удалить из команды</span>
+                      </button>
+                    </form>
+                  </div>
+                </details>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </section>
     {% endif %}
   </div>
 </div>

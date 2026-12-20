@@ -234,6 +234,16 @@ pub async fn check_media(
             .fetch_all(pool)
             .await
             .unwrap_or_default();
+    let team_avatars: Vec<String> =
+        sqlx::query_scalar("SELECT avatar_url FROM teams WHERE TRIM(avatar_url) != ''")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    let team_banners: Vec<String> =
+        sqlx::query_scalar("SELECT banner_url FROM teams WHERE TRIM(banner_url) != ''")
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
     let mut required = BTreeSet::new();
     let mut allowed = HashSet::new();
@@ -268,7 +278,7 @@ pub async fn check_media(
             }
         }
     }
-    for raw in avatars {
+    for raw in avatars.into_iter().chain(team_avatars).chain(team_banners) {
         if let Some(local) = raw.trim().strip_prefix("/media/") {
             let clean = local.split('?').next().unwrap_or(local);
             match thumbs::safe_media_rel(clean) {

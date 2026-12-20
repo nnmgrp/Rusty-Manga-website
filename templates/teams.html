@@ -42,7 +42,10 @@
                 {% endif %}
               </span>
               <div class="team-card-meta">
-                <div class="team-card-name">{{ team.name }}</div>
+                <div class="team-card-name">
+                  {{ team.name }}
+                  {% if team.is_banned %}<span class="draft-badge" style="color:var(--danger);border-color:var(--danger)">Заблокирована</span>{% endif %}
+                </div>
                 <div class="chapter-meta">Участников: {{ team.member_count }} · Тайтлов: {{ team.series_count }}</div>
               </div>
             </div>

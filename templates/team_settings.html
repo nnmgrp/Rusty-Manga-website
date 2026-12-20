@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Настройки команды {{ team_name }} — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <a href="/team/{{ team_slug }}" class="text-btn forum-back-link">← К команде</a>
+    <div class="topbar-title">Настройки команды · {{ team_name }}</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if is_banned %}
+      <div class="notice err">Команда заблокирована администратором.</div>
+    {% endif %}
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
+
+    <div class="admin-grid" style="max-width:980px">
+      <section class="admin-card">
+        <h2>Оформление и ссылки</h2>
+        <form method="post" action="/team/{{ team_slug }}/settings" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <label class="field">
+            <span>Название * (2–64 символа)</span>
+            <input type="text" name="name" required minlength="2" maxlength="64" value="{{ team_name }}">
+          </label>
+          <label class="field">
+            <span>Описание (до 600 символов)</span>
+            <textarea name="description" rows="4" maxlength="600">{{ team_description }}</textarea>
+          </label>
+          <label class="field">
+            <span>Сайт команды (https://…)</span>
+            <input type="url" name="website_url" maxlength="240" value="{{ website_url }}" placeholder="https://example.com">
+          </label>
+          <label class="field">
+            <span>Telegram канал (@channel или https://t.me/…)</span>
+            <input type="text" name="telegram_url" maxlength="160" value="{{ telegram_url }}" placeholder="@my_channel">
+          </label>
+          <label class="field">
+            <span>Прозрачность обоев шапки: <strong id="team-opacity-val">{{ banner_opacity }}%</strong></span>
+            <input type="range" name="banner_opacity" min="0" max="100" step="1" value="{{ banner_opacity }}" id="team-banner-opacity-input">
+          </label>
+          <div>
+            <button type="submit" class="btn-primary forum-composer-submit">Сохранить</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="admin-form" style="gap:20px">
+        <section class="admin-card">
+          <h2>Иконка команды</h2>
+          <div class="account-avatar-row" style="margin-bottom:12px">
+            <span class="forum-avatar team-hero-avatar" aria-hidden="true">
+              {% if !team_avatar_url.is_empty() %}
+                <img src="{{ team_avatar_url }}" alt="" class="avatar-img">
+              {% else %}
+                {{ team_initial }}
+              {% endif %}
+            </span>
+            <div class="account-avatar-controls">
+              <form method="post" action="/team/{{ team_slug }}/avatar" enctype="multipart/form-data" class="admin-form">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <input type="file" name="image" required accept=".jpg,.jpeg,.png,.webp,.gif">
+                <div class="account-avatar-btns">
+                  <button type="submit" class="btn-secondary" style="height:36px">Загрузить иконку</button>
+                </div>
+              </form>
+              {% if !team_avatar_url.is_empty() %}
+                <form method="post" action="/team/{{ team_slug }}/avatar/delete" style="margin-top:8px">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Удалить иконку</button>
+                </form>
+              {% endif %}
+            </div>
+          </div>
+          <p class="setting-desc">Сохраняется в квадратном формате WebP 512×512 без апскейла (до 25 МБ).</p>
+        </section>
+
+        <section class="admin-card">
+          <h2>Обои шапки</h2>
+          <div class="team-hero team-hero-preview {% if !team_banner_url.is_empty() %}has-banner{% endif %}" style="margin-bottom:12px;padding:16px">
+            {% if !team_banner_url.is_empty() %}
+              <img src="{{ team_banner_url }}" alt="" class="team-hero-bg" id="team-banner-preview-img" style="opacity: {{ banner_opacity_css }};">
+              <div class="team-hero-scrim" aria-hidden="true"></div>
+            {% endif %}
+            <div class="team-hero-inner">
+              <span class="chapter-name">{{ team_name }}</span>
+            </div>
+          </div>
+          <form method="post" action="/team/{{ team_slug }}/banner" enctype="multipart/form-data" class="admin-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <input type="file" name="image" required accept=".jpg,.jpeg,.png,.webp,.gif">
+            <div class="account-avatar-btns">
+              <button type="submit" class="btn-secondary" style="height:36px">Загрузить обои</button>
+            </div>
+          </form>
+          {% if !team_banner_url.is_empty() %}
+            <form method="post" action="/team/{{ team_slug }}/banner/delete" style="margin-top:8px">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <button type="submit" class="text-btn danger">Удалить обои</button>
+            </form>
+          {% endif %}
+          <p class="setting-desc" style="margin-top:8px">WebP до 1600px без апскейла (до 25 МБ). Прозрачность настраивается ползунком слева.</p>
+        </section>
+      </div>
+    </div>
+
+    {% if is_site_admin %}
+      <section class="admin-card" style="margin-top:24px;max-width:980px;border-color:var(--danger)">
+        <h2 style="color:var(--danger)">Модерация команды (администратор)</h2>
+        <div class="team-admin-danger-row">
+          <form method="post" action="/team/{{ team_slug }}/ban">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <button type="submit" class="btn-secondary">{% if is_banned %}Снять блокировку{% else %}Заблокировать команду{% endif %}</button>
+          </form>
+          <form method="post" action="/team/{{ team_slug }}/delete" onsubmit="return confirm('Полностью удалить команду «{{ team_name }}», её анонсы и участников?')">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <button type="submit" class="btn-secondary" style="color:var(--danger);border-color:var(--danger)">Удалить команду</button>
+          </form>
+        </div>
+      </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

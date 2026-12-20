@@ -138,6 +138,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let forum_upload_routes = Router::new()
         .route("/forum/topics", post(routes::forum::create_topic))
         .route("/forum/t/{id}/reply", post(routes::forum::reply_topic))
+        .route(
+            "/team/{slug}/avatar",
+            post(routes::teams::upload_team_avatar),
+        )
+        .route(
+            "/team/{slug}/banner",
+            post(routes::teams::upload_team_banner),
+        )
         .layer(DefaultBodyLimit::max(28 * 1024 * 1024));
 
     let comments_routes = Router::new()
@@ -204,8 +212,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/team/{slug}", get(routes::teams::team_detail_page))
         .route(
             "/team/{slug}/settings",
-            post(routes::teams::update_team_settings),
+            get(routes::teams::team_settings_page).post(routes::teams::update_team_settings),
         )
+        .route(
+            "/team/{slug}/avatar/delete",
+            post(routes::teams::delete_team_avatar),
+        )
+        .route(
+            "/team/{slug}/banner/delete",
+            post(routes::teams::delete_team_banner),
+        )
+        .route("/team/{slug}/ban", post(routes::teams::toggle_ban_team))
+        .route("/team/{slug}/delete", post(routes::teams::delete_team))
         .route(
             "/team/{slug}/series/add",
             post(routes::teams::add_team_series),
@@ -225,6 +243,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/team/{slug}/members/add",
             post(routes::teams::add_team_member),
+        )
+        .route(
+            "/team/{slug}/members/{user_id}/role",
+            post(routes::teams::update_team_member_role),
         )
         .route(
             "/team/{slug}/members/{user_id}/remove",

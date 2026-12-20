@@ -283,6 +283,58 @@ pub fn delete_user_avatar_file(media_dir: &Path, avatar_url: &str) {
     }
 }
 
+/// Атомарно сохраняет иконку команды в `media_dir/teams/t-{team_id}-avatar.webp` (`512×512` WebP).
+pub fn save_team_avatar(media_dir: &Path, team_id: i64, bytes: &[u8]) -> Result<String, String> {
+    let webp = encode_avatar_to_webp_with_crop(bytes, None)?;
+    let dir = media_dir.join("teams");
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку teams: {e}"))?;
+    let target = dir.join(format!("t-{team_id}-avatar.webp"));
+    let tmp = dir.join(format!("t-{team_id}-avatar.webp.tmp"));
+    fs::write(&tmp, &webp).map_err(|e| format!("Не удалось записать иконку команды: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Не удалось сохранить иконку команды: {err}"));
+    }
+    let ver = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(format!("/media/teams/t-{team_id}-avatar.webp?v={ver}"))
+}
+
+/// Атомарно сохраняет обои шапки команды в `media_dir/teams/t-{team_id}-banner.webp` (до `1600px` WebP).
+pub fn save_team_banner(media_dir: &Path, team_id: i64, bytes: &[u8]) -> Result<String, String> {
+    let webp = encode_forum_image_to_webp(bytes)?;
+    let dir = media_dir.join("teams");
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку teams: {e}"))?;
+    let target = dir.join(format!("t-{team_id}-banner.webp"));
+    let tmp = dir.join(format!("t-{team_id}-banner.webp.tmp"));
+    fs::write(&tmp, &webp).map_err(|e| format!("Не удалось записать обои команды: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Не удалось сохранить обои команды: {err}"));
+    }
+    let ver = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(format!("/media/teams/t-{team_id}-banner.webp?v={ver}"))
+}
+
+/// Безопасно удаляет локальный файл команды (иконку или обои) внутри `media_dir/teams/`.
+pub fn delete_team_media_file(media_dir: &Path, url: &str) {
+    let Some(local) = url.trim().strip_prefix("/media/") else {
+        return;
+    };
+    let clean = local.split('?').next().unwrap_or(local);
+    if !clean.starts_with("teams/") {
+        return;
+    }
+    if let Some(rel) = crate::thumbs::safe_media_rel(clean) {
+        let _ = fs::remove_file(media_dir.join(rel));
+    }
+}
+
 /// Декодирует вложение форума, вписывает в `1600×1600` без апскейла и кодирует в lossy WebP.
 pub fn encode_forum_image_to_webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
     if bytes.is_empty() {

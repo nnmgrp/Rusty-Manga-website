@@ -973,4 +973,14 @@
         form.submit();
       });
   });
+  var teamOpacityInput = document.getElementById("team-banner-opacity-input");
+  var teamOpacityVal = document.getElementById("team-opacity-val");
+  var teamBannerPreview = document.getElementById("team-banner-preview-img");
+  if (teamOpacityInput) {
+    teamOpacityInput.addEventListener("input", function () {
+      var v = Math.max(0, Math.min(100, parseInt(teamOpacityInput.value, 10) || 0));
+      if (teamOpacityVal) teamOpacityVal.textContent = v + "%";
+      if (teamBannerPreview) teamBannerPreview.style.opacity = (v / 100).toFixed(2);
+    });
+  }
 })();
