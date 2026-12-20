@@ -735,19 +735,169 @@
       return;
     }
 
+    var postLikeBtn = ev.target.closest("[data-forum-post-like-btn]");
+    if (postLikeBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (postLikeBtn.getAttribute("data-logged-in") !== "1") {
+        redirectToLoginHere();
+        return;
+      }
+      var postId = postLikeBtn.getAttribute("data-post-id");
+      if (!postId) return;
+      var plBody = new URLSearchParams();
+      plBody.set("_csrf", findForumCsrf(postLikeBtn));
+      fetch("/forum/p/" + encodeURIComponent(postId) + "/like", {
+        method: "POST",
+        body: plBody,
+        credentials: "same-origin",
+        headers: { "X-Forum-Partial": "1" }
+      })
+        .then(function (res) {
+          if (res.status === 401) {
+            redirectToLoginHere();
+            return null;
+          }
+          if (!res.ok) return null;
+          return res.json();
+        })
+        .then(function (data) {
+          if (!data || !data.ok) return;
+          document.querySelectorAll('[data-forum-post-like-btn][data-post-id="' + postId + '"]').forEach(function (b) {
+            b.classList.toggle("is-active", !!data.liked);
+            b.setAttribute("aria-pressed", data.liked ? "true" : "false");
+            var cnt = b.querySelector("[data-forum-post-like-count]");
+            if (cnt) cnt.textContent = String(data.likeCount);
+          });
+        })
+        .catch(function () {});
+      return;
+    }
+
+    var reportBtn = ev.target.closest("[data-forum-report-post-btn]");
+    if (reportBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var rpId = reportBtn.getAttribute("data-post-id");
+      var menuD = reportBtn.closest("details.forum-kebab");
+      if (menuD) menuD.open = false;
+      if (!rpId) return;
+      var rpBody = new URLSearchParams();
+      rpBody.set("_csrf", findForumCsrf(reportBtn));
+      fetch("/forum/p/" + encodeURIComponent(rpId) + "/report", {
+        method: "POST",
+        body: rpBody,
+        credentials: "same-origin",
+        headers: { "X-Forum-Partial": "1" }
+      })
+        .then(function (res) {
+          if (res.status === 401) {
+            redirectToLoginHere();
+            return null;
+          }
+          return res.json();
+        })
+        .then(function (data) {
+          if (data && data.message) {
+            alert(data.message);
+          }
+        })
+        .catch(function () {});
+      return;
+    }
+
+    var shareBtn = ev.target.closest("[data-forum-share-btn]");
+    if (shareBtn) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      var relPath = shareBtn.getAttribute("data-share-url") || window.location.pathname;
+      var absUrl = new URL(relPath, window.location.origin).toString();
+      var shareMenu = shareBtn.closest("details.forum-kebab");
+      if (shareMenu) shareMenu.open = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(absUrl).then(function () {
+          var lbl = shareBtn.querySelector(".forum-share-label");
+          if (lbl) {
+            var old = lbl.textContent;
+            lbl.textContent = "Скопировано";
+            setTimeout(function () { lbl.textContent = old; }, 1600);
+          }
+        }).catch(function () {
+          window.prompt("Ссылка на тему:", absUrl);
+        });
+      } else {
+        window.prompt("Ссылка на тему:", absUrl);
+      }
+      return;
+    }
+
+    var mdWrapBtn = ev.target.closest("[data-md-wrap]");
+    if (mdWrapBtn) {
+      var wrapScope = mdWrapBtn.closest(".forum-composer");
+      var wrapTa = wrapScope ? wrapScope.querySelector("textarea[name='body']") : null;
+      if (!wrapTa) return;
+      var marker = mdWrapBtn.getAttribute("data-md-wrap") || "**";
+      var ws = wrapTa.selectionStart || 0;
+      var we = wrapTa.selectionEnd || 0;
+      var sel = wrapTa.value.slice(ws, we);
+      var replacement = marker + sel + marker;
+      wrapTa.setRangeText(replacement, ws, we, "select");
+      if (!sel) {
+        wrapTa.setSelectionRange(ws + marker.length, ws + marker.length);
+      }
+      wrapTa.focus();
+      return;
+    }
+
+    var mdPrefixBtn = ev.target.closest("[data-md-prefix]");
+    if (mdPrefixBtn) {
+      var prefScope = mdPrefixBtn.closest(".forum-composer");
+      var prefTa = prefScope ? prefScope.querySelector("textarea[name='body']") : null;
+      if (!prefTa) return;
+      var prefix = mdPrefixBtn.getAttribute("data-md-prefix") || "";
+      var ps = prefTa.selectionStart || 0;
+      var lineStart = prefTa.value.lastIndexOf("\n", ps - 1) + 1;
+      prefTa.setRangeText(prefix, lineStart, lineStart, "end");
+      prefTa.focus();
+      return;
+    }
+
+    var mdLinkBtn = ev.target.closest("[data-md-link]");
+    if (mdLinkBtn) {
+      var linkScope = mdLinkBtn.closest(".forum-composer");
+      var linkTa = linkScope ? linkScope.querySelector("textarea[name='body']") : null;
+      if (!linkTa) return;
+      var ls = linkTa.selectionStart || 0;
+      var le = linkTa.selectionEnd || 0;
+      var linkLabel = linkTa.value.slice(ls, le) || "текст";
+      var snippet = "[" + linkLabel + "](https://)";
+      linkTa.setRangeText(snippet, ls, le, "end");
+      linkTa.setSelectionRange(ls + linkLabel.length + 3, ls + snippet.length - 1);
+      linkTa.focus();
+      return;
+    }
+
     var replyBtn = ev.target.closest("[data-forum-reply-btn]");
     if (replyBtn) {
+      var openKebab = replyBtn.closest("details.forum-kebab");
+      if (openKebab) openKebab.open = false;
       var scope = replyBtn.closest(".forum-topic-view");
       if (!scope) return;
       var parentInput = scope.querySelector("[data-forum-parent-input]");
       var targetBox = scope.querySelector("[data-forum-reply-target]");
       var authorLabel = scope.querySelector("[data-forum-reply-author]");
       var textarea = scope.querySelector('textarea[name="body"]');
+      var replyAuthor = replyBtn.getAttribute("data-parent-author") || "";
       if (parentInput) parentInput.value = replyBtn.getAttribute("data-parent-id") || "0";
-      if (authorLabel) authorLabel.textContent = replyBtn.getAttribute("data-parent-author") || "";
+      if (authorLabel) authorLabel.textContent = replyAuthor;
       if (targetBox) targetBox.hidden = false;
       if (textarea) {
+        var mention = replyAuthor ? "@" + replyAuthor + " " : "";
+        if (mention && textarea.value.indexOf(mention) !== 0) {
+          textarea.value = mention + textarea.value;
+        }
         textarea.focus();
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
         textarea.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       return;
@@ -761,7 +911,12 @@
       var tBox = form.querySelector("[data-forum-reply-target]");
       if (pInput) pInput.value = "0";
       if (tBox) tBox.hidden = true;
+      return;
     }
+
+    document.querySelectorAll("details.forum-kebab[open]").forEach(function (d) {
+      if (!d.contains(ev.target)) d.open = false;
+    });
   });
 
   document.addEventListener("change", function (ev) {
@@ -771,7 +926,7 @@
     var label = picker ? picker.querySelector("[data-forum-file-name]") : null;
     if (!label) return;
     var file = fileInput.files && fileInput.files[0];
-    label.textContent = file ? file.name : "Прикрепить фото (до 25 МБ)";
+    label.textContent = file ? file.name : "Прикрепить фото";
   });
 
   document.addEventListener("submit", function (ev) {

@@ -190,6 +190,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(routes::forum::toggle_bookmark_topic),
         )
         .route("/forum/t/{id}/delete", post(routes::forum::delete_topic))
+        .route("/forum/p/{id}/like", post(routes::forum::toggle_like_post))
+        .route("/forum/p/{id}/pin", post(routes::forum::toggle_pin_post))
+        .route("/forum/p/{id}/report", post(routes::forum::report_post))
         .route("/forum/p/{id}/delete", post(routes::forum::delete_post))
         .route("/history", get(routes::pages::history))
         .route("/history/clear", post(routes::user_api::clear_history))

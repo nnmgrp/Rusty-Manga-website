@@ -114,7 +114,6 @@ pub struct ForumTopicCard {
 struct TopicDetailDbRow {
     id: i64,
     category_id: i64,
-    category_slug: String,
     category_name: String,
     author_id: Option<i64>,
     author_username: Option<String>,
@@ -144,7 +143,11 @@ struct ForumPostDbRow {
     author_role: Option<String>,
     body: String,
     image_path: String,
+    pinned: bool,
     deleted: bool,
+    like_count: i64,
+    is_liked: bool,
+    age_secs: i64,
     created_at: String,
 }
 
@@ -160,18 +163,21 @@ pub struct ForumPostView {
     pub author_avatar_url: String,
     pub author_initial: String,
     pub author_role_label: &'static str,
-    pub body: String,
+    pub body_html: String,
     pub image_url: String,
     pub has_image: bool,
+    pub pinned: bool,
     pub deleted: bool,
+    pub like_count: i64,
+    pub is_liked: bool,
     pub can_delete: bool,
-    pub created_short: String,
+    pub can_report: bool,
+    pub time_label: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ForumTopicDetail {
     pub id: i64,
-    pub category_slug: String,
     pub category_name: String,
     pub author_username: String,
     pub author_name: String,
@@ -179,7 +185,7 @@ pub struct ForumTopicDetail {
     pub author_initial: String,
     pub author_role_label: &'static str,
     pub title: String,
-    pub body: String,
+    pub body_html: String,
     pub image_url: String,
     pub has_image: bool,
     pub pinned: bool,
@@ -192,10 +198,10 @@ pub struct ForumTopicDetail {
     pub can_delete: bool,
     pub can_reply: bool,
     pub reply_blocked_reason: String,
-    pub created_short: String,
+    pub created_ru: String,
     pub posts: Vec<ForumPostView>,
     pub reply_count: usize,
-    pub replies_label: String,
+    pub comments_label: String,
     pub notice_ok: String,
     pub notice_err: String,
     pub csrf_token: String,
@@ -218,7 +224,6 @@ struct ForumTemplate {
     can_create_topic: bool,
     initial_topic_id: i64,
     initial_topic: Option<ForumTopicDetail>,
-    is_partial: bool,
     notice_ok: String,
     notice_err: String,
 }
@@ -237,14 +242,12 @@ struct ForumNewTemplate {
 struct ForumTopicTemplate {
     nav: NavContext,
     topic: ForumTopicDetail,
-    is_partial: bool,
 }
 
 #[derive(Template)]
 #[template(path = "forum_topic_partial.html")]
 struct ForumTopicPartialTemplate {
     topic: ForumTopicDetail,
-    is_partial: bool,
 }
 
 fn short_datetime(ts: &str) -> String {
@@ -253,6 +256,237 @@ fn short_datetime(ts: &str) -> String {
     } else {
         ts.to_string()
     }
+}
+
+fn ru_datetime(ts: &str) -> String {
+    if ts.len() >= 16 {
+        format!(
+            "{}.{}.{}, {}",
+            &ts[8..10],
+            &ts[5..7],
+            &ts[0..4],
+            &ts[11..16]
+        )
+    } else {
+        ts.to_string()
+    }
+}
+
+fn relative_time_ru(age_secs: i64, ts: &str) -> String {
+    if age_secs < 60 {
+        "только что".to_string()
+    } else if age_secs < 3600 {
+        format!("{} мин. назад", age_secs / 60)
+    } else if age_secs < 86_400 {
+        format!("{} ч. назад", age_secs / 3600)
+    } else if age_secs < 7 * 86_400 {
+        format!("{} дн. назад", age_secs / 86_400)
+    } else {
+        ru_datetime(ts)
+    }
+}
+
+fn comments_label(count: i64) -> String {
+    format!(
+        "{count} {}",
+        plural_ru(count, "комментарий", "комментария", "комментариев")
+    )
+}
+
+fn html_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn is_safe_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || (trimmed.starts_with('/') && !trimmed.starts_with("//"))
+}
+
+fn render_inline_md(escaped: &str) -> String {
+    // 1. Inline code segments first so markers inside `...` stay literal.
+    let mut code_parts: Vec<String> = Vec::new();
+    let mut s = String::with_capacity(escaped.len());
+    let mut rest = escaped;
+    while let Some(start) = rest.find('`') {
+        s.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('`') {
+            let idx = code_parts.len();
+            code_parts.push(format!("<code>{}</code>", &after[..end]));
+            s.push_str(&format!("\u{0000}C{idx}\u{0000}"));
+            rest = &after[end + 1..];
+        } else {
+            s.push('`');
+            rest = after;
+        }
+    }
+    s.push_str(rest);
+
+    // 2. Safe Markdown links [text](url)
+    let mut linked = String::with_capacity(s.len());
+    let mut r = s.as_str();
+    while let Some(lb) = r.find('[') {
+        linked.push_str(&r[..lb]);
+        let after_lb = &r[lb + 1..];
+        if let Some(rb) = after_lb.find("](") {
+            let label = &after_lb[..rb];
+            let after_lp = &after_lb[rb + 2..];
+            if let Some(rp) = after_lp.find(')') {
+                let raw_url = &after_lp[..rp];
+                let unescaped_check = raw_url.replace("&amp;", "&");
+                if is_safe_url(&unescaped_check) && !raw_url.contains('"') {
+                    linked.push_str(&format!(
+                        "<a href=\"{raw_url}\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"forum-md-link\">{label}</a>"
+                    ));
+                    r = &after_lp[rp + 1..];
+                    continue;
+                }
+            }
+        }
+        linked.push('[');
+        r = after_lb;
+    }
+    linked.push_str(r);
+
+    // 3. Bold, strikethrough, italic (non-greedy paired markers)
+    let mut formatted = replace_paired(&linked, "**", "<strong>", "</strong>");
+    formatted = replace_paired(&formatted, "~~", "<del>", "</del>");
+    formatted = replace_paired(&formatted, "*", "<em>", "</em>");
+
+    // 4. Restore inline code blocks
+    for (idx, code_html) in code_parts.iter().enumerate() {
+        formatted = formatted.replace(&format!("\u{0000}C{idx}\u{0000}"), code_html);
+    }
+    formatted
+}
+
+fn replace_paired(input: &str, delim: &str, open: &str, close: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find(delim) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + delim.len()..];
+        if let Some(end) = after.find(delim) {
+            if end > 0 {
+                out.push_str(open);
+                out.push_str(&after[..end]);
+                out.push_str(close);
+                rest = &after[end + delim.len()..];
+                continue;
+            }
+        }
+        out.push_str(delim);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Безопасный рендер простого Markdown в HTML: исходный текст экранируется ДО разметки.
+pub fn render_markdown(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut html = String::with_capacity(normalized.len() + 32);
+    let mut in_list = false;
+    let mut in_para = false;
+
+    for raw_line in normalized.split('\n') {
+        let trimmed = raw_line.trim_end();
+        if trimmed.trim().is_empty() {
+            if in_list {
+                html.push_str("</ul>");
+                in_list = false;
+            }
+            if in_para {
+                html.push_str("</p>");
+                in_para = false;
+            }
+            continue;
+        }
+
+        if let Some(h) = trimmed
+            .strip_prefix("### ")
+            .or_else(|| trimmed.strip_prefix("## "))
+            .or_else(|| trimmed.strip_prefix("# "))
+        {
+            if in_list {
+                html.push_str("</ul>");
+                in_list = false;
+            }
+            if in_para {
+                html.push_str("</p>");
+                in_para = false;
+            }
+            html.push_str("<h4>");
+            html.push_str(&render_inline_md(&html_escape(h.trim())));
+            html.push_str("</h4>");
+            continue;
+        }
+
+        if let Some(q) = trimmed.strip_prefix("> ") {
+            if in_list {
+                html.push_str("</ul>");
+                in_list = false;
+            }
+            if in_para {
+                html.push_str("</p>");
+                in_para = false;
+            }
+            html.push_str("<blockquote>");
+            html.push_str(&render_inline_md(&html_escape(q)));
+            html.push_str("</blockquote>");
+            continue;
+        }
+
+        if let Some(item) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            if in_para {
+                html.push_str("</p>");
+                in_para = false;
+            }
+            if !in_list {
+                html.push_str("<ul>");
+                in_list = true;
+            }
+            html.push_str("<li>");
+            html.push_str(&render_inline_md(&html_escape(item)));
+            html.push_str("</li>");
+            continue;
+        }
+
+        if in_list {
+            html.push_str("</ul>");
+            in_list = false;
+        }
+        if !in_para {
+            html.push_str("<p>");
+            in_para = true;
+        } else {
+            html.push_str("<br>");
+        }
+        html.push_str(&render_inline_md(&html_escape(trimmed)));
+    }
+    if in_list {
+        html.push_str("</ul>");
+    }
+    if in_para {
+        html.push_str("</p>");
+    }
+    html
 }
 
 fn author_display(username: &Option<String>, display_name: &Option<String>) -> (String, String) {
@@ -378,7 +612,7 @@ async fn load_topic_detail(
 
     let viewer_id_sql = viewer.map(|u| u.id).unwrap_or(-1);
     let row = sqlx::query_as::<_, TopicDetailDbRow>(
-        "SELECT t.id, t.category_id, c.slug AS category_slug, c.name AS category_name,
+        "SELECT t.id, t.category_id, c.name AS category_name,
                 t.author_id, u.username AS author_username, u.display_name AS author_display_name,
                 u.avatar_url AS author_avatar_url, u.role AS author_role,
                 t.title, t.body, t.image_path, t.pinned, t.locked, t.views,
@@ -404,12 +638,17 @@ async fn load_topic_detail(
         "SELECT p.id, p.parent_id, p.author_id, u.username AS author_username,
                 u.display_name AS author_display_name, u.avatar_url AS author_avatar_url,
                 u.role AS author_role,
-                p.body, p.image_path, p.deleted, p.created_at
+                p.body, p.image_path, p.pinned, p.deleted,
+                (SELECT COUNT(*) FROM forum_post_likes fpl WHERE fpl.post_id = p.id) AS like_count,
+                EXISTS(SELECT 1 FROM forum_post_likes fpl WHERE fpl.post_id = p.id AND fpl.user_id = ?) AS is_liked,
+                CAST(ROUND((julianday('now') - julianday(p.created_at)) * 86400) AS INTEGER) AS age_secs,
+                p.created_at
          FROM forum_posts p
          LEFT JOIN users u ON u.id = p.author_id
          WHERE p.topic_id = ?
-         ORDER BY p.created_at ASC, p.id ASC",
+         ORDER BY p.pinned DESC, p.created_at ASC, p.id ASC",
     )
+    .bind(viewer_id_sql)
     .bind(topic_id)
     .fetch_all(&state.pool)
     .await
@@ -455,6 +694,12 @@ async fn load_topic_detail(
             let has_image = !image_url.is_empty();
             let can_delete =
                 !p.deleted && (can_moderate || (viewer_id.is_some() && viewer_id == p.author_id));
+            let can_report = !p.deleted && viewer_id.is_some() && viewer_id != p.author_id;
+            let body_html = if p.deleted {
+                String::new()
+            } else {
+                render_markdown(&p.body)
+            };
             ForumPostView {
                 id: p.id,
                 parent_id,
@@ -466,12 +711,16 @@ async fn load_topic_detail(
                 author_username,
                 author_name,
                 author_avatar_url: p.author_avatar_url.unwrap_or_default(),
-                body: if p.deleted { String::new() } else { p.body },
+                body_html,
                 image_url,
                 has_image,
+                pinned: p.pinned,
                 deleted: p.deleted,
+                like_count: p.like_count,
+                is_liked: p.is_liked,
                 can_delete,
-                created_short: short_datetime(&p.created_at),
+                can_report,
+                time_label: relative_time_ru(p.age_secs, &p.created_at),
             }
         })
         .collect();
@@ -497,7 +746,6 @@ async fn load_topic_detail(
 
     Some(ForumTopicDetail {
         id: row.id,
-        category_slug: row.category_slug,
         category_name: row.category_name,
         author_initial: initial_char(&author_name),
         author_role_label: role_badge_label(row.author_role.as_deref()),
@@ -505,7 +753,7 @@ async fn load_topic_detail(
         author_name,
         author_avatar_url: row.author_avatar_url.unwrap_or_default(),
         title: row.title,
-        body: row.body,
+        body_html: render_markdown(&row.body),
         image_url,
         has_image,
         pinned: row.pinned,
@@ -518,10 +766,10 @@ async fn load_topic_detail(
         can_delete,
         can_reply,
         reply_blocked_reason,
-        created_short: short_datetime(&row.created_at),
+        created_ru: ru_datetime(&row.created_at),
         posts,
         reply_count: visible_count,
-        replies_label: replies_label(visible_count as i64),
+        comments_label: comments_label(visible_count as i64),
         notice_ok,
         notice_err,
         csrf_token: viewer.map(|u| u.csrf_token.clone()).unwrap_or_default(),
@@ -530,14 +778,7 @@ async fn load_topic_detail(
 }
 
 fn partial_response(topic: ForumTopicDetail, status: StatusCode) -> Response {
-    let mut res = (
-        status,
-        HtmlTemplate(ForumTopicPartialTemplate {
-            topic,
-            is_partial: true,
-        }),
-    )
-        .into_response();
+    let mut res = (status, HtmlTemplate(ForumTopicPartialTemplate { topic })).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
@@ -748,7 +989,6 @@ pub async fn forum_index(
         can_create_topic,
         initial_topic_id,
         initial_topic,
-        is_partial: true,
         notice_ok,
         notice_err: q.err,
     })
@@ -1007,7 +1247,6 @@ pub async fn forum_topic_page(
     HtmlTemplate(ForumTopicTemplate {
         nav: NavContext::new("forum", user.as_ref()).with_state(&state),
         topic,
-        is_partial: false,
     })
     .into_response()
 }
@@ -1563,6 +1802,168 @@ pub async fn delete_topic(
     Redirect::to("/forum?ok=deleted").into_response()
 }
 
+/// POST /forum/p/{id}/like
+pub async fn toggle_like_post(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(post_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let as_partial = wants_partial(&headers);
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум недоступен").into_response();
+    }
+    let Some(user) = user else {
+        if as_partial {
+            return (StatusCode::UNAUTHORIZED, "Войдите в аккаунт").into_response();
+        }
+        return Redirect::to("/login?next=/forum").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let topic_id: Option<i64> =
+        sqlx::query_scalar("SELECT topic_id FROM forum_posts WHERE id = ? AND deleted = 0")
+            .bind(post_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some(topic_id) = topic_id else {
+        return (StatusCode::NOT_FOUND, "Комментарий не найден").into_response();
+    };
+    let removed = sqlx::query("DELETE FROM forum_post_likes WHERE post_id = ? AND user_id = ?")
+        .bind(post_id)
+        .bind(user.id)
+        .execute(&state.pool)
+        .await
+        .map(|r| r.rows_affected())
+        .unwrap_or(0);
+    let liked = if removed > 0 {
+        false
+    } else {
+        let _ =
+            sqlx::query("INSERT OR IGNORE INTO forum_post_likes (post_id, user_id) VALUES (?, ?)")
+                .bind(post_id)
+                .bind(user.id)
+                .execute(&state.pool)
+                .await;
+        true
+    };
+    let like_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM forum_post_likes WHERE post_id = ?")
+            .bind(post_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
+    if as_partial {
+        return axum::Json(serde_json::json!({
+            "ok": true,
+            "liked": liked,
+            "likeCount": like_count,
+        }))
+        .into_response();
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}")).into_response()
+}
+
+/// POST /forum/p/{id}/pin
+pub async fn toggle_pin_post(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(post_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/forum").into_response();
+    };
+    if !user.can_moderate() {
+        return (StatusCode::FORBIDDEN, "Только для модераторов").into_response();
+    }
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let topic_id: Option<i64> =
+        sqlx::query_scalar("SELECT topic_id FROM forum_posts WHERE id = ? AND deleted = 0")
+            .bind(post_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some(topic_id) = topic_id else {
+        return (StatusCode::NOT_FOUND, "Комментарий не найден").into_response();
+    };
+    let _ = sqlx::query(
+        "UPDATE forum_posts SET pinned = CASE WHEN pinned = 1 THEN 0 ELSE 1 END WHERE id = ?",
+    )
+    .bind(post_id)
+    .execute(&state.pool)
+    .await;
+    if wants_partial(&headers) {
+        if let Some(detail) = load_topic_detail(
+            &state,
+            Some(&user),
+            topic_id,
+            false,
+            "Закрепление комментария обновлено.".to_string(),
+            String::new(),
+        )
+        .await
+        {
+            return partial_response(detail, StatusCode::OK);
+        }
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}")).into_response()
+}
+
+/// POST /forum/p/{id}/report
+pub async fn report_post(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(post_id): Path<i64>,
+    headers: HeaderMap,
+    Form(form): Form<ForumCsrfForm>,
+) -> Response {
+    let as_partial = wants_partial(&headers);
+    let Some(user) = user else {
+        if as_partial {
+            return (StatusCode::UNAUTHORIZED, "Войдите в аккаунт").into_response();
+        }
+        return Redirect::to("/login?next=/forum").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    let topic_id: Option<i64> =
+        sqlx::query_scalar("SELECT topic_id FROM forum_posts WHERE id = ? AND deleted = 0")
+            .bind(post_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some(topic_id) = topic_id else {
+        return (StatusCode::NOT_FOUND, "Комментарий не найден").into_response();
+    };
+    let _ = sqlx::query(
+        "INSERT OR IGNORE INTO forum_post_reports (post_id, reporter_id, reason)
+         VALUES (?, ?, 'Жалоба пользователя')",
+    )
+    .bind(post_id)
+    .bind(user.id)
+    .execute(&state.pool)
+    .await;
+    if as_partial {
+        return axum::Json(serde_json::json!({
+            "ok": true,
+            "message": "Жалоба отправлена модераторам.",
+        }))
+        .into_response();
+    }
+    Redirect::to(&format!("/forum/t/{topic_id}?ok=replied")).into_response()
+}
+
 /// POST /forum/p/{id}/delete
 pub async fn delete_post(
     State(state): State<AppState>,
@@ -1956,5 +2357,119 @@ mod tests {
         let webp2 = media::encode_forum_image_to_webp(&buf2).expect("encode large");
         let dec2 = image::load_from_memory(&webp2).expect("decode large webp");
         assert_eq!((dec2.width(), dec2.height()), (1600, 800));
+    }
+
+    #[test]
+    fn render_markdown_escapes_html_and_blocks_unsafe_links() {
+        let md = "### Заголовок\n**Жирный** *курсив* ~~зачёркнутый~~ `код`\n> цитата\n- пункт\n[ok](https://example.com) [bad](javascript:alert(1))\n<script>alert(1)</script>";
+        let html = render_markdown(md);
+        assert!(html.contains("<h4>Заголовок</h4>"));
+        assert!(html.contains("<strong>Жирный</strong>"));
+        assert!(html.contains("<em>курсив</em>"));
+        assert!(html.contains("<del>зачёркнутый</del>"));
+        assert!(html.contains("<code>код</code>"));
+        assert!(html.contains("<blockquote>цитата</blockquote>"));
+        assert!(html.contains("<ul><li>пункт</li></ul>"));
+        assert!(html.contains("href=\"https://example.com\""));
+        assert!(!html.contains("href=\"javascript:"));
+        assert!(html.contains("[bad](javascript:alert(1))"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+    }
+
+    #[tokio::test]
+    async fn forum_post_like_pin_and_report_work() {
+        let state = test_state().await;
+        let alice = test_user(&state, 1).await;
+        let bob = test_user(&state, 2).await;
+        let moduser = test_user(&state, 3).await;
+
+        let mp = make_multipart(
+            &state,
+            &[
+                ("_csrf", &alice.csrf_token),
+                ("category", "general"),
+                ("title", "Тема для комментариев"),
+                ("body", "Текст"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            create_topic(State(state.clone()), OptionalUser(Some(alice)), mp)
+                .await
+                .status(),
+            StatusCode::SEE_OTHER
+        );
+
+        let mp2 = make_multipart(
+            &state,
+            &[("_csrf", &bob.csrf_token), ("body", "Шикарная глава!")],
+        )
+        .await;
+        assert_eq!(
+            reply_topic(
+                State(state.clone()),
+                OptionalUser(Some(bob.clone())),
+                Path(1),
+                HeaderMap::new(),
+                mp2,
+            )
+            .await
+            .status(),
+            StatusCode::SEE_OTHER
+        );
+
+        let mut ph = HeaderMap::new();
+        ph.insert("x-forum-partial", HeaderValue::from_static("1"));
+        let res = toggle_like_post(
+            State(state.clone()),
+            OptionalUser(Some(bob.clone())),
+            Path(1),
+            ph.clone(),
+            Form(ForumCsrfForm {
+                _csrf: bob.csrf_token.clone(),
+            }),
+        )
+        .await;
+        let j: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(j["liked"], true);
+        assert_eq!(j["likeCount"], 1);
+
+        let res = toggle_pin_post(
+            State(state.clone()),
+            OptionalUser(Some(moduser.clone())),
+            Path(1),
+            ph.clone(),
+            Form(ForumCsrfForm {
+                _csrf: moduser.csrf_token.clone(),
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let pinned: bool = sqlx::query_scalar("SELECT pinned FROM forum_posts WHERE id = 1")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert!(pinned);
+
+        let res = report_post(
+            State(state.clone()),
+            OptionalUser(Some(moduser.clone())),
+            Path(1),
+            ph,
+            Form(ForumCsrfForm {
+                _csrf: moduser.csrf_token.clone(),
+            }),
+        )
+        .await;
+        let rj: serde_json::Value = serde_json::from_str(&body_string(res).await).unwrap();
+        assert_eq!(rj["ok"], true);
+        let rcnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM forum_post_reports")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+        assert_eq!(rcnt, 1);
+
+        let _ = std::fs::remove_dir_all(&state.media_dir);
     }
 }

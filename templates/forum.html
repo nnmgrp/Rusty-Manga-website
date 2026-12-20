@@ -250,8 +250,13 @@
 
 <dialog class="forum-modal" id="forum-topic-dialog" aria-label="Тема форума">
   <div class="forum-modal-bar">
-    <a href="#" class="text-btn" id="forum-modal-open-full">Открыть страницу</a>
-    <button type="button" class="mobile-menu-close" id="forum-modal-close" aria-label="Закрыть">&times;</button>
+    <a href="#" class="forum-modal-open-btn" id="forum-modal-open-full">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M7 17 17 7"/><path d="M7 7h10v10"/></svg>
+      <span>Открыть страницу</span>
+    </a>
+    <button type="button" class="forum-modal-close-btn" id="forum-modal-close" aria-label="Закрыть">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
   </div>
   <div class="forum-modal-body" id="forum-modal-body"></div>
 </dialog>
