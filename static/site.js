@@ -4,18 +4,31 @@
   var THEME_KEY = "manga_site_theme";
   var READER_THEME_KEY = "manga_site_reader_theme";
   var READER_MODE_KEY = "manga_site_reader_mode";
+  var PAGE_SEPIA_KEY = "manga_site_page_sepia";
   var MRV_SETTINGS_KEY = "mrv:settings:v1";
   var SIDEBAR_KEY = "manga_site_sidebar_collapsed";
   var darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
-  function writeMrvTheme(val) {
+  function writeMrvSettingsPatch(patch) {
     try {
       var raw = localStorage.getItem(MRV_SETTINGS_KEY);
       var parsed = raw ? JSON.parse(raw) : {};
       if (!parsed || typeof parsed !== "object") parsed = {};
-      parsed.theme = val;
+      Object.keys(patch).forEach(function (k) {
+        parsed[k] = patch[k];
+      });
       localStorage.setItem(MRV_SETTINGS_KEY, JSON.stringify(parsed));
     } catch (e) {}
+  }
+
+  function writeMrvTheme(val) {
+    writeMrvSettingsPatch({ theme: val });
+  }
+
+  function clampSepia(val) {
+    var n = parseInt(val, 10);
+    if (isNaN(n)) return 0;
+    return Math.max(0, Math.min(60, n));
   }
 
   function applyTheme(pref) {
@@ -30,7 +43,9 @@
     var cycleBtn = document.getElementById("sb-theme-cycle-btn");
     if (cycleBtn) {
       cycleBtn.setAttribute("data-theme-pref", pref);
-      var label = pref === "auto" ? "Тема: Авто" : (pref === "light" ? "Тема: Светлая" : "Тема: Тёмная");
+      var label = pref === "auto"
+        ? "Тема: Авто"
+        : (pref === "light" ? "Тема: Светлая" : (pref === "sepia" ? "Тема: Сепия" : "Тема: Тёмная"));
       cycleBtn.setAttribute("title", label + " (нажмите для смены)");
       cycleBtn.setAttribute("aria-label", label);
     }
@@ -53,6 +68,20 @@
     writeMrvTheme(rPref === "sync" ? effSite : rPref);
   }
 
+  function applyPageSepia(val) {
+    var clamped = clampSepia(val);
+    var rangeEl = document.getElementById("account-page-sepia-range");
+    var valEl = document.getElementById("account-page-sepia-val");
+    if (rangeEl) rangeEl.value = String(clamped);
+    if (valEl) valEl.textContent = clamped + "%";
+    document.querySelectorAll("[data-page-sepia-set]").forEach(function (btn) {
+      var active = clampSepia(btn.getAttribute("data-page-sepia-set")) === clamped;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    writeMrvSettingsPatch({ pageSepia: clamped });
+  }
+
   function applyReaderMode(mode) {
     document.querySelectorAll("[data-reader-mode-set]").forEach(function (btn) {
       var active = btn.getAttribute("data-reader-mode-set") === mode;
@@ -64,13 +93,16 @@
   var savedTheme = "auto";
   var savedReaderTheme = "sync";
   var savedReaderMode = "auto";
+  var savedPageSepia = 0;
   try {
     savedTheme = localStorage.getItem(THEME_KEY) || "auto";
     savedReaderTheme = localStorage.getItem(READER_THEME_KEY) || "sync";
     savedReaderMode = localStorage.getItem(READER_MODE_KEY) || "auto";
+    savedPageSepia = clampSepia(localStorage.getItem(PAGE_SEPIA_KEY));
   } catch (e) {}
   applyTheme(savedTheme);
   applyReaderTheme(savedReaderTheme);
+  applyPageSepia(savedPageSepia);
   applyReaderMode(savedReaderMode);
 
   darkMedia.addEventListener("change", function () {
@@ -113,6 +145,23 @@
       applyReaderMode(next);
     });
   });
+
+  document.querySelectorAll("[data-page-sepia-set]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var next = clampSepia(btn.getAttribute("data-page-sepia-set"));
+      try { localStorage.setItem(PAGE_SEPIA_KEY, String(next)); } catch (e) {}
+      applyPageSepia(next);
+    });
+  });
+
+  var sepiaRangeEl = document.getElementById("account-page-sepia-range");
+  if (sepiaRangeEl) {
+    sepiaRangeEl.addEventListener("input", function () {
+      var next = clampSepia(sepiaRangeEl.value);
+      try { localStorage.setItem(PAGE_SEPIA_KEY, String(next)); } catch (e) {}
+      applyPageSepia(next);
+    });
+  }
 
   var shell = document.getElementById("shell");
   if (shell && localStorage.getItem(SIDEBAR_KEY) === "1") {
@@ -958,7 +1007,7 @@
     var mdWrapBtn = ev.target.closest("[data-md-wrap]");
     if (mdWrapBtn) {
       var wrapScope = mdWrapBtn.closest(".forum-composer");
-      var wrapTa = wrapScope ? wrapScope.querySelector("textarea[name='body']") : null;
+      var wrapTa = wrapScope ? wrapScope.querySelector("textarea[name='body'], textarea") : null;
       if (!wrapTa) return;
       var marker = mdWrapBtn.getAttribute("data-md-wrap") || "**";
       var ws = wrapTa.selectionStart || 0;
@@ -976,7 +1025,7 @@
     var mdPrefixBtn = ev.target.closest("[data-md-prefix]");
     if (mdPrefixBtn) {
       var prefScope = mdPrefixBtn.closest(".forum-composer");
-      var prefTa = prefScope ? prefScope.querySelector("textarea[name='body']") : null;
+      var prefTa = prefScope ? prefScope.querySelector("textarea[name='body'], textarea") : null;
       if (!prefTa) return;
       var prefix = mdPrefixBtn.getAttribute("data-md-prefix") || "";
       var ps = prefTa.selectionStart || 0;
@@ -989,7 +1038,7 @@
     var mdLinkBtn = ev.target.closest("[data-md-link]");
     if (mdLinkBtn) {
       var linkScope = mdLinkBtn.closest(".forum-composer");
-      var linkTa = linkScope ? linkScope.querySelector("textarea[name='body']") : null;
+      var linkTa = linkScope ? linkScope.querySelector("textarea[name='body'], textarea") : null;
       if (!linkTa) return;
       var ls = linkTa.selectionStart || 0;
       var le = linkTa.selectionEnd || 0;
@@ -1078,6 +1127,22 @@
   });
 
   document.addEventListener("change", function (ev) {
+    var genericInput = ev.target.closest("[data-file-picker-input]");
+    if (genericInput) {
+      var gPicker = genericInput.closest(".forum-file-picker");
+      var gLabel = gPicker ? gPicker.querySelector("[data-file-picker-name]") : null;
+      if (gLabel) {
+        var files = genericInput.files;
+        if (!files || files.length === 0) {
+          gLabel.textContent = gLabel.getAttribute("data-default-label") || "Выбрать файл";
+        } else if (files.length === 1) {
+          gLabel.textContent = files[0].name;
+        } else {
+          gLabel.textContent = "Выбрано файлов: " + files.length;
+        }
+      }
+      return;
+    }
     var fileInput = ev.target.closest("[data-forum-file-input]");
     if (!fileInput) return;
     var picker = fileInput.closest(".forum-file-picker");

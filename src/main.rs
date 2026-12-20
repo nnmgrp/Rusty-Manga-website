@@ -3,6 +3,7 @@ mod cli;
 mod config;
 mod db;
 mod logging;
+mod markdown;
 mod media;
 mod models;
 mod routes;

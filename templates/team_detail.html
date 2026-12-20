@@ -83,10 +83,10 @@
 
     {% if active_tab == "library" %}
       {% if can_edit_content && !available_series.is_empty() %}
-        <section class="admin-card" style="margin-bottom:18px;max-width:960px">
-          <form method="post" action="/team/{{ team_slug }}/series/add" class="field-row" style="align-items:flex-end">
+        <section class="admin-card" style="margin-bottom:18px">
+          <form method="post" action="/team/{{ team_slug }}/series/add" class="field-row-check">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <label class="field" style="flex:1 1 260px">
+            <label class="field">
               <span>Добавить тайтл в библиотеку команды</span>
               <select name="series_id" required>
                 {% for opt in available_series %}
@@ -128,26 +128,50 @@
       {% endif %}
     {% else if active_tab == "announcements" %}
       {% if can_edit_content %}
-        <section class="admin-card" style="margin-bottom:18px;max-width:860px">
+        <section class="admin-card" style="margin-bottom:18px">
           <h2>Новый анонс команды</h2>
           <form method="post" action="/team/{{ team_slug }}/announcements" class="admin-form">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <div class="field-row">
-              <label class="field" style="flex:1 1 280px">
+            <div class="field-row-check">
+              <label class="field">
                 <span>Заголовок *</span>
                 <input type="text" name="title" required maxlength="120" placeholder="О новых главах или релизе">
               </label>
-              <label class="auth-remember" style="align-self:flex-end;height:38px">
+              <label class="auth-remember" style="height:38px">
                 <input type="checkbox" name="pinned" value="1">
                 <span>Закрепить</span>
               </label>
             </div>
-            <label class="field">
-              <span>Текст</span>
-              <textarea name="body" rows="3" maxlength="2000" placeholder="Подробности…"></textarea>
-            </label>
-            <div>
-              <button type="submit" class="btn-primary forum-composer-submit">Опубликовать</button>
+            <div class="forum-composer">
+              <div class="forum-composer-toolbar">
+                <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
+                  <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
+                  <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
+                  <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
+                  <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
+                  <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  </button>
+                  <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+                  </button>
+                  <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                  </button>
+                  <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
+                </div>
+                <span class="forum-md-hint">
+                  <span class="forum-md-badge">M↓</span>
+                  <span>Поддерживается Markdown</span>
+                </span>
+              </div>
+              <textarea name="body" class="forum-composer-textarea" rows="4" maxlength="2000" placeholder="Подробности…"></textarea>
+              <div class="forum-composer-foot" style="justify-content:flex-end">
+                <button type="submit" class="btn-primary forum-composer-submit">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+                  <span>Опубликовать</span>
+                </button>
+              </div>
             </div>
           </form>
         </section>
@@ -168,7 +192,7 @@
                   </div>
                   <div class="team-card-name">{{ a.title }}</div>
                   {% if !a.body.is_empty() %}
-                    <div class="news-body" style="margin-top:4px">{{ a.body }}</div>
+                    <div class="forum-md news-body-md" style="margin-top:6px">{{ a.body_html|safe }}</div>
                   {% endif %}
                   {% if can_edit_content %}
                     <form method="post" action="/team/{{ team_slug }}/announcements/{{ a.id }}/delete" style="margin-top:6px" onsubmit="return confirm('Удалить анонс?')">

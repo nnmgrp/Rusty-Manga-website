@@ -20,7 +20,7 @@
       <div class="notice err">{{ notice_err }}</div>
     {% endif %}
 
-    <div class="admin-grid" style="max-width:980px">
+    <div class="admin-grid">
       <section class="admin-card">
         <h2>Оформление и ссылки</h2>
         <form method="post" action="/team/{{ team_slug }}/settings" class="admin-form">
@@ -65,7 +65,11 @@
             <div class="account-avatar-controls">
               <form method="post" action="/team/{{ team_slug }}/avatar" enctype="multipart/form-data" class="admin-form">
                 <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                <input type="file" name="image" required accept=".jpg,.jpeg,.png,.webp,.gif">
+                <label class="forum-file-picker file-picker-inline">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать иконку">Выбрать иконку</span>
+                  <input type="file" name="image" required accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+                </label>
                 <div class="account-avatar-btns">
                   <button type="submit" class="btn-secondary" style="height:36px">Загрузить иконку</button>
                 </div>
@@ -94,7 +98,11 @@
           </div>
           <form method="post" action="/team/{{ team_slug }}/banner" enctype="multipart/form-data" class="admin-form">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <input type="file" name="image" required accept=".jpg,.jpeg,.png,.webp,.gif">
+            <label class="forum-file-picker file-picker-inline">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать обои">Выбрать обои</span>
+              <input type="file" name="image" required accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+            </label>
             <div class="account-avatar-btns">
               <button type="submit" class="btn-secondary" style="height:36px">Загрузить обои</button>
             </div>
@@ -111,7 +119,7 @@
     </div>
 
     {% if is_site_admin %}
-      <section class="admin-card" style="margin-top:24px;max-width:980px;border-color:var(--danger)">
+      <section class="admin-card" style="margin-top:24px;border-color:var(--danger)">
         <h2 style="color:var(--danger)">Модерация команды (администратор)</h2>
         <div class="team-admin-danger-row">
           <form method="post" action="/team/{{ team_slug }}/ban">

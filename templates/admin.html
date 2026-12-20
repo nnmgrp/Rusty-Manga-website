@@ -98,10 +98,14 @@
               <span>Описание</span>
               <textarea name="description" rows="3" placeholder="Краткое описание…"></textarea>
             </label>
-            <label class="field">
+            <div class="field">
               <span>Обложка (jpg / png / webp / gif)</span>
-              <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif">
-            </label>
+              <label class="forum-file-picker file-picker-inline">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать обложку">Выбрать обложку</span>
+                <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+              </label>
+            </div>
             <button type="submit" class="btn-primary">Создать тайтл</button>
           </form>
         </section>
@@ -148,14 +152,22 @@
                   <input type="text" name="translator" placeholder="Команда">
                 </label>
               </div>
-              <label class="field">
+              <div class="field">
                 <span>Архив .cbz / .zip</span>
-                <input type="file" name="archive" accept=".cbz,.zip">
-              </label>
-              <label class="field">
+                <label class="forum-file-picker file-picker-inline">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать архив (.cbz / .zip)">Выбрать архив (.cbz / .zip)</span>
+                  <input type="file" name="archive" accept=".cbz,.zip" data-file-picker-input>
+                </label>
+              </div>
+              <div class="field">
                 <span>Или выберите несколько изображений (сортировка натуральная: 2.jpg до 10.jpg)</span>
-                <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif">
-              </label>
+                <label class="forum-file-picker file-picker-inline">
+                  <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать страницы (несколько файлов)">Выбрать страницы (несколько файлов)</span>
+                  <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+                </label>
+              </div>
               <label class="field">
                 <span>Сжатие страниц (строго WebP)</span>
                 <select name="compression_preset">
@@ -252,16 +264,42 @@
         <div class="admin-grid" style="gap:20px">
           <form method="post" action="/admin/settings/about" class="admin-form">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <label class="field">
+            <div class="field">
               <span>Текст блока «О сайте» (страница /news, до 2000 символов)</span>
-              <textarea name="site_about" rows="5" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
-            </label>
-            <button type="submit" class="btn-secondary" style="height:38px">Сохранить «О сайте»</button>
+              <div class="forum-composer">
+                <div class="forum-composer-toolbar">
+                  <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
+                    <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
+                    <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
+                  </div>
+                  <span class="forum-md-hint">
+                    <span class="forum-md-badge">M↓</span>
+                    <span>Поддерживается Markdown</span>
+                  </span>
+                </div>
+                <textarea name="site_about" class="forum-composer-textarea" rows="7" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
+                <div class="forum-composer-foot" style="justify-content:flex-end">
+                  <button type="submit" class="btn-secondary" style="height:34px">Сохранить «О сайте»</button>
+                </div>
+              </div>
+            </div>
           </form>
 
           <form method="post" action="/admin/announcements" class="admin-form">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <div class="field-row">
+            <div class="field-row-check">
               <label class="field">
                 <span>Тип записи</span>
                 <select name="kind">
@@ -270,7 +308,7 @@
                   <option value="banner">Верхняя плашка (на всех страницах)</option>
                 </select>
               </label>
-              <label class="auth-remember" style="align-self:flex-end;height:38px">
+              <label class="auth-remember" style="height:38px">
                 <input type="checkbox" name="pinned" value="1">
                 <span>Закрепить</span>
               </label>
@@ -279,11 +317,40 @@
               <span>Заголовок *</span>
               <input type="text" name="title" required maxlength="140" placeholder="Обновление читалки или важный анонс">
             </label>
-            <label class="field">
+            <div class="field">
               <span>Текст</span>
-              <textarea name="body" rows="3" maxlength="2000" placeholder="Подробности…"></textarea>
-            </label>
-            <button type="submit" class="btn-primary">Опубликовать</button>
+              <div class="forum-composer">
+                <div class="forum-composer-toolbar">
+                  <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
+                    <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="*" title="Курсив"><em>I</em></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="~~" title="Зачёркнутый"><s>S</s></button>
+                    <button type="button" class="forum-md-btn" data-md-wrap="`" title="Код">&lt;/&gt;</button>
+                    <button type="button" class="forum-md-btn" data-md-link title="Ссылка">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="> " title="Цитата">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M3 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2H4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/><path d="M15 21c3 0 7-1 7-8V5c0-1.25-.75-2-2-2h-4c-1.25 0-2 .75-2 2v6c0 1.25.75 2 2 2h4c0 4-2 6-5 6z"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="- " title="Список">
+                      <svg class="ic" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                    </button>
+                    <button type="button" class="forum-md-btn" data-md-prefix="### " title="Заголовок">H</button>
+                  </div>
+                  <span class="forum-md-hint">
+                    <span class="forum-md-badge">M↓</span>
+                    <span>Поддерживается Markdown</span>
+                  </span>
+                </div>
+                <textarea name="body" class="forum-composer-textarea" rows="5" maxlength="2000" placeholder="Подробности…"></textarea>
+                <div class="forum-composer-foot" style="justify-content:flex-end">
+                  <button type="submit" class="btn-primary forum-composer-submit">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
+                    <span>Опубликовать</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </form>
         </div>
 

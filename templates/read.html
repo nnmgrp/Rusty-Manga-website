@@ -14,15 +14,22 @@
     (function () {
       var pref = 'auto';
       var readerPref = 'sync';
+      var pageSepiaPref = 0;
       try {
         pref = localStorage.getItem('manga_site_theme') || 'auto';
         readerPref = localStorage.getItem('manga_site_reader_theme') || 'sync';
+        var rawSepia = localStorage.getItem('manga_site_page_sepia');
+        if (rawSepia !== null && rawSepia !== '') {
+          var parsedSepia = parseInt(rawSepia, 10);
+          if (!isNaN(parsedSepia)) pageSepiaPref = Math.max(0, Math.min(60, parsedSepia));
+        }
       } catch (e) {}
       var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      var effSite = (pref === 'light' || pref === 'dark') ? pref : (dark ? 'dark' : 'light');
+      var effSite = (pref === 'light' || pref === 'dark' || pref === 'sepia') ? pref : (dark ? 'dark' : 'light');
       var effReader = (readerPref === 'light' || readerPref === 'sepia' || readerPref === 'dark' || readerPref === 'amoled') ? readerPref : effSite;
       document.documentElement.setAttribute('data-theme', effReader);
       window.__mrvInitialTheme = effReader;
+      window.__mrvInitialPageSepia = pageSepiaPref;
       window.__mrvSiteThemePref = pref;
       window.__mrvReaderThemePref = readerPref;
     })();
@@ -102,21 +109,30 @@
       var reader = document.getElementById('reader');
       var SETTINGS_KEY = 'mrv:settings:v1';
       var initialReaderTheme = window.__mrvInitialTheme || 'light';
+      var initialPageSepia = typeof window.__mrvInitialPageSepia === 'number' ? window.__mrvInitialPageSepia : 0;
 
-      function patchMrvTheme(themeVal) {
+      function patchMrvSettings(themeVal, sepiaVal) {
         try {
           var raw = localStorage.getItem(SETTINGS_KEY);
           var parsed = raw ? JSON.parse(raw) : {};
           if (!parsed || typeof parsed !== 'object') parsed = {};
-          if (parsed.theme !== themeVal) {
+          var changed = false;
+          if (themeVal && parsed.theme !== themeVal) {
             parsed.theme = themeVal;
+            changed = true;
+          }
+          if (typeof sepiaVal === 'number' && parsed.pageSepia !== sepiaVal) {
+            parsed.pageSepia = sepiaVal;
+            changed = true;
+          }
+          if (changed) {
             localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
           }
         } catch (e) {}
       }
 
       reader.setAttribute('theme', initialReaderTheme);
-      patchMrvTheme(initialReaderTheme);
+      patchMrvSettings(initialReaderTheme, initialPageSepia);
 
       try {
         var readerMode = localStorage.getItem('manga_site_reader_mode') || 'auto';
@@ -136,7 +152,7 @@
               var next = mql.matches ? 'dark' : 'light';
               document.documentElement.setAttribute('data-theme', next);
               reader.setAttribute('theme', next);
-              patchMrvTheme(next);
+              patchMrvSettings(next);
               initialReaderTheme = next;
             }
           } catch (e) {}
@@ -151,22 +167,27 @@
           if (!raw) return;
           var parsed = JSON.parse(raw);
           var cur = parsed && parsed.theme;
-          if (!cur || cur === initialReaderTheme) return;
-          initialReaderTheme = cur;
-          if (cur === 'light' || cur === 'dark') {
-            localStorage.setItem('manga_site_theme', cur);
-            localStorage.setItem('manga_site_reader_theme', 'sync');
-            document.documentElement.setAttribute('data-theme', cur);
-          } else if (cur === 'amoled') {
-            localStorage.setItem('manga_site_theme', 'dark');
-            localStorage.setItem('manga_site_reader_theme', 'amoled');
-            document.documentElement.setAttribute('data-theme', 'amoled');
-          } else if (cur === 'sepia') {
-            localStorage.setItem('manga_site_reader_theme', 'sepia');
-            document.documentElement.setAttribute('data-theme', 'sepia');
-          } else if (cur === 'auto') {
-            localStorage.setItem('manga_site_theme', 'auto');
-            localStorage.setItem('manga_site_reader_theme', 'sync');
+          if (cur && cur !== initialReaderTheme) {
+            initialReaderTheme = cur;
+            if (cur === 'light' || cur === 'dark' || cur === 'sepia') {
+              localStorage.setItem('manga_site_theme', cur);
+              localStorage.setItem('manga_site_reader_theme', 'sync');
+              document.documentElement.setAttribute('data-theme', cur);
+            } else if (cur === 'amoled') {
+              localStorage.setItem('manga_site_theme', 'dark');
+              localStorage.setItem('manga_site_reader_theme', 'amoled');
+              document.documentElement.setAttribute('data-theme', 'amoled');
+            } else if (cur === 'auto') {
+              localStorage.setItem('manga_site_theme', 'auto');
+              localStorage.setItem('manga_site_reader_theme', 'sync');
+            }
+          }
+          if (parsed && typeof parsed.pageSepia === 'number' && !isNaN(parsed.pageSepia)) {
+            var nextSepia = Math.max(0, Math.min(60, Math.round(parsed.pageSepia)));
+            if (nextSepia !== initialPageSepia) {
+              initialPageSepia = nextSepia;
+              localStorage.setItem('manga_site_page_sepia', String(nextSepia));
+            }
           }
         } catch (e) {}
       }

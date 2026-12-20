@@ -12,7 +12,7 @@
     {% if !about_text.is_empty() %}
       <section class="admin-card news-about">
         <h2>О сайте</h2>
-        <div class="news-body">{{ about_text }}</div>
+        <div class="forum-md news-body-md">{{ about_html|safe }}</div>
       </section>
     {% endif %}
 
@@ -40,7 +40,7 @@
             </div>
             <h3 class="news-title">{{ item.title }}</h3>
             {% if !item.body.is_empty() %}
-              <div class="news-body">{{ item.body }}</div>
+              <div class="forum-md news-body-md">{{ item.body_html()|safe }}</div>
             {% endif %}
           </article>
         {% endfor %}

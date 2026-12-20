@@ -21,8 +21,8 @@
       {% else %}
         <form method="post" action="/forum/topics" enctype="multipart/form-data" class="admin-form">
           <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <div class="field-row">
-            <label class="field" style="flex:0 1 240px">
+          <div class="field-row-asym">
+            <label class="field">
               <span>Категория *</span>
               <select name="category" required>
                 {% for cat in categories %}
@@ -32,7 +32,7 @@
                 {% endfor %}
               </select>
             </label>
-            <label class="field" style="flex:1 1 300px">
+            <label class="field">
               <span>Заголовок * (3–140 символов)</span>
               <input type="text" name="title" required minlength="3" maxlength="140" placeholder="О чём хотите поговорить?">
             </label>

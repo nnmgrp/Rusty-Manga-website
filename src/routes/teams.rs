@@ -183,6 +183,7 @@ pub struct TeamAnnouncementView {
     pub id: i64,
     pub title: String,
     pub body: String,
+    pub body_html: String,
     pub pinned: bool,
     pub created_short: String,
     pub author_name: String,
@@ -699,13 +700,17 @@ pub async fn team_detail_page(
 
     let announcements: Vec<TeamAnnouncementView> = ann_rows
         .into_iter()
-        .map(|a| TeamAnnouncementView {
-            id: a.id,
-            title: a.title,
-            body: a.body,
-            pinned: a.pinned,
-            created_short: short_date(&a.created_at),
-            author_name: a.author_name.unwrap_or_else(|| "Команда".to_string()),
+        .map(|a| {
+            let body_html = crate::markdown::render_markdown(&a.body);
+            TeamAnnouncementView {
+                id: a.id,
+                title: a.title,
+                body: a.body,
+                body_html,
+                pinned: a.pinned,
+                created_short: short_date(&a.created_at),
+                author_name: a.author_name.unwrap_or_else(|| "Команда".to_string()),
+            }
         })
         .collect();
 

@@ -7,6 +7,7 @@ use sqlx::FromRow;
 
 use crate::auth::{verify_csrf_token, AuthUser, NavContext, OptionalUser};
 use crate::db::{get_setting, set_setting};
+use crate::markdown::render_markdown;
 use crate::routes::admin::url_encode;
 use crate::routes::{AppState, HtmlTemplate};
 
@@ -61,6 +62,10 @@ impl AnnouncementRow {
     pub fn author_label(&self) -> &str {
         self.author_name.as_deref().unwrap_or("Команда")
     }
+
+    pub fn body_html(&self) -> String {
+        render_markdown(&self.body)
+    }
 }
 
 #[derive(Template)]
@@ -69,6 +74,7 @@ struct NewsTemplate {
     nav: NavContext,
     active_kind: &'static str,
     about_text: String,
+    about_html: String,
     items: Vec<AnnouncementRow>,
 }
 
@@ -84,6 +90,7 @@ pub async fn news_page(
         _ => "all",
     };
     let about_text = get_setting(&state.pool, "site_about", "").await;
+    let about_html = render_markdown(&about_text);
     let items = if active_kind == "all" {
         sqlx::query_as::<_, AnnouncementRow>(
             "SELECT a.id, a.kind, a.title, a.body, a.pinned, a.active, a.created_at,
@@ -117,6 +124,7 @@ pub async fn news_page(
         nav: NavContext::new("news", user.as_ref()).with_state(&state),
         active_kind,
         about_text,
+        about_html,
         items,
     })
     .into_response()

@@ -36,10 +36,14 @@
               <input type="hidden" name="crop_x" id="avatar-crop-x" value="">
               <input type="hidden" name="crop_y" id="avatar-crop-y" value="">
               <input type="hidden" name="crop_size" id="avatar-crop-size" value="">
-              <label class="field">
+              <div class="field">
                 <span>Загрузить аватар (до 25 МБ, уменьшится до 512×512 WebP)</span>
-                <input type="file" name="avatar" id="avatar-file-input" accept=".jpg,.jpeg,.png,.webp,.gif" required>
-              </label>
+                <label class="forum-file-picker file-picker-inline">
+                  <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать изображение">Выбрать изображение</span>
+                  <input type="file" name="avatar" id="avatar-file-input" accept=".jpg,.jpeg,.png,.webp,.gif" required data-file-picker-input>
+                </label>
+              </div>
               <div class="avatar-crop-panel" id="avatar-crop-panel" hidden>
                 <div class="avatar-crop-hint">Перетащите картинку и выберите масштаб миниатюры</div>
                 <div class="avatar-crop-stage" id="avatar-crop-stage">
@@ -115,7 +119,7 @@
       </section>
     </div>
 
-    <section class="admin-card" style="margin-top:24px;max-width:760px">
+    <section class="admin-card" style="margin-top:24px">
       <h2>Оформление и режим чтения</h2>
       <p class="setting-desc" style="margin:0 0 14px">Настройки сохраняются в этом браузере и автоматически синхронизируются с читалкой.</p>
       <div class="account-prefs-grid">
@@ -124,6 +128,7 @@
           <div class="seg account-pref-seg" role="group" aria-label="Тема сайта">
             <button type="button" class="seg-btn" data-theme-set="auto">Авто</button>
             <button type="button" class="seg-btn" data-theme-set="light">Светлая</button>
+            <button type="button" class="seg-btn" data-theme-set="sepia">Сепия</button>
             <button type="button" class="seg-btn" data-theme-set="dark">Тёмная</button>
           </div>
         </div>
@@ -138,8 +143,22 @@
           </div>
         </div>
         <div class="account-pref-row">
-          <span class="account-pref-label">Режим чтения по умолчанию</span>
-          <div class="seg account-pref-seg" role="group" aria-label="Режим чтения по умолчанию">
+          <span class="account-pref-label">Тёплый фильтр страниц (сепия)</span>
+          <div class="account-sepia-controls">
+            <div class="seg account-pref-seg" role="group" aria-label="Пресеты сепии страниц">
+              <button type="button" class="seg-btn" data-page-sepia-set="0">Выкл</button>
+              <button type="button" class="seg-btn" data-page-sepia-set="20">Мягко</button>
+              <button type="button" class="seg-btn" data-page-sepia-set="45">Сильно</button>
+            </div>
+            <div class="account-range-wrap">
+              <input type="range" id="account-page-sepia-range" min="0" max="60" step="5" value="0" aria-label="Интенсивность тёплого фильтра страниц">
+              <span class="account-range-val" id="account-page-sepia-val">0%</span>
+            </div>
+          </div>
+        </div>
+        <div class="account-pref-row">
+          <span class="account-pref-label">Раскладка в читалке по умолчанию</span>
+          <div class="seg account-pref-seg" role="group" aria-label="Раскладка в читалке по умолчанию">
             <button type="button" class="seg-btn" data-reader-mode-set="auto">По главе</button>
             <button type="button" class="seg-btn" data-reader-mode-set="single">Страница</button>
             <button type="button" class="seg-btn" data-reader-mode-set="feed">Лента</button>
