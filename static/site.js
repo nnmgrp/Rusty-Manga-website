@@ -1501,4 +1501,250 @@
       });
     }
   }
+
+  // Generic <dialog> open/close triggers (used by Admin Content & /manga/{slug} quick upload)
+  document.addEventListener("click", function (ev) {
+    var openBtn = ev.target.closest("[data-open-dialog]");
+    if (openBtn) {
+      var sel = openBtn.getAttribute("data-open-dialog");
+      var dlg = sel ? document.querySelector(sel) : null;
+      if (dlg && typeof dlg.showModal === "function") dlg.showModal();
+      return;
+    }
+    var closeBtn = ev.target.closest("[data-dialog-close]");
+    if (closeBtn) {
+      var parentDlg = closeBtn.closest("dialog");
+      if (parentDlg && parentDlg.open) parentDlg.close();
+      return;
+    }
+    var modeBtn = ev.target.closest("[data-upload-mode-btn]");
+    if (modeBtn) {
+      var root = modeBtn.closest("[data-upload-mode-root]");
+      if (!root) return;
+      var mode = modeBtn.getAttribute("data-upload-mode-btn") || "archive";
+      root.querySelectorAll("[data-upload-mode-btn]").forEach(function (b) {
+        b.classList.toggle("active", b === modeBtn);
+      });
+      root.querySelectorAll("[data-upload-panel]").forEach(function (p) {
+        p.hidden = p.getAttribute("data-upload-panel") !== mode;
+      });
+    }
+  });
+  document.querySelectorAll("dialog.anews-dialog").forEach(function (dlg) {
+    dlg.addEventListener("click", function (ev) {
+      if (ev.target === dlg && dlg.open) dlg.close();
+    });
+  });
+
+  var adminContentRoot = document.getElementById("admin-content-root");
+  if (adminContentRoot) {
+    var PAGE_SIZE = 12;
+    var currentPage = 1;
+    var formatFilter = "all";
+    var onlyDrafts = false;
+    var searchInput = document.getElementById("acontent-search");
+    var listEl = document.getElementById("acontent-series-list");
+    var visibleCountEl = document.getElementById("acontent-visible-count");
+    var emptyEl = document.getElementById("acontent-empty-filter");
+    var pagEl = document.getElementById("acontent-pagination");
+    var toggleAllBtn = document.getElementById("acontent-toggle-all");
+
+    function updateToggleAllLabel() {
+      if (!toggleAllBtn || !listEl) return;
+      var cards = Array.prototype.filter.call(
+        listEl.querySelectorAll(".acontent-series-card"),
+        function (c) { return !c.hidden; }
+      );
+      var allOpen = cards.length > 0 && cards.every(function (c) {
+        return c.classList.contains("is-open");
+      });
+      toggleAllBtn.textContent = allOpen ? "Свернуть все" : "Развернуть все";
+    }
+
+    function renderContentList(resetPage) {
+      if (!listEl) return;
+      if (resetPage) currentPage = 1;
+      var q = searchInput ? searchInput.value.trim().toLowerCase() : "";
+      var allCards = Array.prototype.slice.call(listEl.querySelectorAll(".acontent-series-card"));
+      var matched = allCards.filter(function (card) {
+        var fmt = card.getAttribute("data-format") || "";
+        var hasDrafts = card.getAttribute("data-has-drafts") === "1";
+        var hay = (card.getAttribute("data-search") || "").toLowerCase();
+        var okFmt = formatFilter === "all" || fmt === formatFilter;
+        var okDraft = !onlyDrafts || hasDrafts;
+        var okQ = !q || hay.indexOf(q) !== -1;
+        return okFmt && okDraft && okQ;
+      });
+
+      var totalPages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
+      if (currentPage > totalPages) currentPage = totalPages;
+      var start = (currentPage - 1) * PAGE_SIZE;
+      var end = start + PAGE_SIZE;
+
+      allCards.forEach(function (c) { c.hidden = true; });
+      matched.forEach(function (c, idx) {
+        c.hidden = idx < start || idx >= end;
+      });
+
+      if (visibleCountEl) visibleCountEl.textContent = String(matched.length);
+      if (emptyEl) emptyEl.hidden = matched.length !== 0;
+
+      if (pagEl) {
+        if (totalPages <= 1) {
+          pagEl.hidden = true;
+          pagEl.innerHTML = "";
+        } else {
+          pagEl.hidden = false;
+          var parts = [];
+          parts.push('<button type="button" class="acontent-page-btn" data-acontent-page="' + (currentPage - 1) + '"' + (currentPage <= 1 ? " disabled" : "") + ">←</button>");
+          for (var p = 1; p <= totalPages; p += 1) {
+            if (totalPages > 7 && p !== 1 && p !== totalPages && Math.abs(p - currentPage) > 1) {
+              if (p === 2 || p === totalPages - 1) parts.push('<span class="anews-row-meta" style="padding:0 4px">…</span>');
+              continue;
+            }
+            parts.push('<button type="button" class="acontent-page-btn' + (p === currentPage ? " active" : "") + '" data-acontent-page="' + p + '">' + p + "</button>");
+          }
+          parts.push('<button type="button" class="acontent-page-btn" data-acontent-page="' + (currentPage + 1) + '"' + (currentPage >= totalPages ? " disabled" : "") + ">→</button>");
+          pagEl.innerHTML = parts.join("");
+        }
+      }
+      updateToggleAllLabel();
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener("input", function () { renderContentList(true); });
+    }
+    adminContentRoot.querySelectorAll("[data-acontent-format]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        formatFilter = chip.getAttribute("data-acontent-format") || "all";
+        adminContentRoot.querySelectorAll("[data-acontent-format]").forEach(function (c) {
+          c.classList.toggle("active", c === chip);
+        });
+        renderContentList(true);
+      });
+    });
+    var draftsBtn = document.getElementById("acontent-drafts-toggle");
+    if (draftsBtn) {
+      draftsBtn.addEventListener("click", function () {
+        onlyDrafts = !onlyDrafts;
+        draftsBtn.classList.toggle("active", onlyDrafts);
+        draftsBtn.setAttribute("aria-pressed", onlyDrafts ? "true" : "false");
+        renderContentList(true);
+      });
+    }
+    if (toggleAllBtn && listEl) {
+      toggleAllBtn.addEventListener("click", function () {
+        var visibleCards = Array.prototype.filter.call(
+          listEl.querySelectorAll(".acontent-series-card"),
+          function (c) { return !c.hidden; }
+        );
+        var shouldOpen = !visibleCards.every(function (c) {
+          return c.classList.contains("is-open");
+        });
+        visibleCards.forEach(function (c) {
+          c.classList.toggle("is-open", shouldOpen);
+          var tBtn = c.querySelector("[data-acontent-toggle]");
+          if (tBtn) tBtn.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+        });
+        updateToggleAllLabel();
+      });
+    }
+    if (pagEl) {
+      pagEl.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-acontent-page]");
+        if (!btn || btn.disabled) return;
+        var next = parseInt(btn.getAttribute("data-acontent-page") || "1", 10);
+        if (!isNaN(next) && next >= 1) {
+          currentPage = next;
+          renderContentList(false);
+          if (listEl) listEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+      });
+    }
+
+    var newTitleDlg = document.getElementById("acontent-new-title-dialog");
+    var openNewTitleBtn = document.getElementById("acontent-open-new-title");
+    if (openNewTitleBtn && newTitleDlg && typeof newTitleDlg.showModal === "function") {
+      openNewTitleBtn.addEventListener("click", function () { newTitleDlg.showModal(); });
+    }
+    var uploadDlg = document.getElementById("acontent-upload-dialog");
+    var openUploadBtn = document.getElementById("acontent-open-upload");
+    var uploadSeriesSel = document.getElementById("acontent-upload-series");
+    if (openUploadBtn && uploadDlg && typeof uploadDlg.showModal === "function") {
+      openUploadBtn.addEventListener("click", function () { uploadDlg.showModal(); });
+    }
+
+    adminContentRoot.addEventListener("click", function (ev) {
+      var toggleBtn = ev.target.closest("[data-acontent-toggle]");
+      if (toggleBtn) {
+        var card = toggleBtn.closest(".acontent-series-card");
+        if (card) {
+          var isOpen = card.classList.toggle("is-open");
+          toggleBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+          updateToggleAllLabel();
+        }
+        return;
+      }
+      var quickBtn = ev.target.closest("[data-acontent-quick-upload]");
+      if (quickBtn && uploadDlg && typeof uploadDlg.showModal === "function") {
+        var sid = quickBtn.getAttribute("data-acontent-quick-upload") || "";
+        if (uploadSeriesSel && sid) uploadSeriesSel.value = sid;
+        uploadDlg.showModal();
+      }
+    });
+
+    // Slug preview helper (only when user hasn't manually typed a slug)
+    var ntTitle = document.getElementById("acontent-nt-title");
+    var ntSlug = document.getElementById("acontent-nt-slug");
+    var slugTouched = false;
+    var translitMap = {
+      а:"a",б:"b",в:"v",г:"g",д:"d",е:"e",ё:"yo",ж:"zh",з:"z",и:"i",й:"y",
+      к:"k",л:"l",м:"m",н:"n",о:"o",п:"p",р:"r",с:"s",т:"t",у:"u",ф:"f",
+      х:"h",ц:"ts",ч:"ch",ш:"sh",щ:"sch",ъ:"",ы:"y",ь:"",э:"e",ю:"yu",я:"ya"
+    };
+    if (ntSlug) {
+      ntSlug.addEventListener("input", function () {
+        slugTouched = ntSlug.value.trim().length > 0;
+      });
+    }
+    if (ntTitle && ntSlug) {
+      ntTitle.addEventListener("input", function () {
+        if (slugTouched) return;
+        ntSlug.value = ntTitle.value
+          .toLowerCase()
+          .split("")
+          .map(function (ch) { return translitMap[ch] !== undefined ? translitMap[ch] : ch; })
+          .join("")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 64);
+      });
+    }
+
+    // Cover image live preview in New Title modal
+    var coverInput = document.getElementById("acontent-cover-input");
+    var coverPreview = document.getElementById("acontent-cover-preview");
+    var coverObjUrl = null;
+    if (coverInput && coverPreview) {
+      coverInput.addEventListener("change", function () {
+        if (coverObjUrl) {
+          URL.revokeObjectURL(coverObjUrl);
+          coverObjUrl = null;
+        }
+        var f = coverInput.files && coverInput.files[0];
+        if (!f) {
+          coverPreview.textContent = "Нет обложки";
+          return;
+        }
+        coverObjUrl = URL.createObjectURL(f);
+        coverPreview.innerHTML = "";
+        var img = document.createElement("img");
+        img.src = coverObjUrl;
+        img.alt = "Превью обложки";
+        coverPreview.appendChild(img);
+      });
+    }
+
+    renderContentList(true);
+  }
 })();

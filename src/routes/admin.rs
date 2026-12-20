@@ -123,9 +123,13 @@ pub struct AdminSeriesView {
     pub id: i64,
     pub slug: String,
     pub title: String,
+    pub cover_url: String,
     pub format_label: &'static str,
+    pub status_label: &'static str,
     pub reading_direction: String,
     pub finished: bool,
+    pub draft_count: usize,
+    pub page_total: i64,
     pub chapters: Vec<AdminChapterView>,
 }
 
@@ -179,6 +183,9 @@ struct AdminTemplate {
     notice_ok: String,
     notice_err: String,
     series: Vec<AdminSeriesView>,
+    total_chapters: usize,
+    total_drafts: usize,
+    total_pages: i64,
     registration_mode: &'static str,
     invites: Vec<InviteRow>,
     site_about: String,
@@ -217,8 +224,11 @@ pub async fn admin_page(
     .unwrap_or_default();
 
     let mut series_views = Vec::with_capacity(series_rows.len());
+    let mut total_chapters = 0usize;
+    let mut total_drafts = 0usize;
+    let mut total_pages = 0i64;
     for s in series_rows {
-        let chs = chapter_rows
+        let chs: Vec<AdminChapterView> = chapter_rows
             .iter()
             .filter(|c| c.series_id == s.id)
             .map(|c| AdminChapterView {
@@ -230,14 +240,25 @@ pub async fn admin_page(
                 page_count: c.page_count,
             })
             .collect();
+        let draft_count = chs.iter().filter(|c| c.is_draft).count();
+        let page_total: i64 = chs.iter().map(|c| c.page_count).sum();
+        total_chapters += chs.len();
+        total_drafts += draft_count;
+        total_pages += page_total;
+        let cover_url = thumbs::cover_display_url(&state.media_dir, &s.cover_path);
         let format_label = s.format_label();
+        let status_label = s.status_label();
         series_views.push(AdminSeriesView {
             id: s.id,
             slug: s.slug,
             title: s.title,
+            cover_url,
             format_label,
+            status_label,
             reading_direction: s.reading_direction,
             finished: s.finished,
+            draft_count,
+            page_total,
             chapters: chs,
         });
     }
@@ -315,6 +336,9 @@ pub async fn admin_page(
         notice_ok,
         notice_err: q.err,
         series: series_views,
+        total_chapters,
+        total_drafts,
+        total_pages,
         registration_mode: reg_mode.as_str(),
         invites,
         site_about,
@@ -496,15 +520,51 @@ pub async fn create_series(
     }
 }
 
-pub async fn upload_chapter(
-    State(state): State<AppState>,
-    OptionalUser(user): OptionalUser,
-    mut multipart: Multipart,
-) -> Response {
-    let admin = match require_admin(&user) {
-        Ok(u) => u.clone(),
-        Err(resp) => return resp,
+/// Проверяет, может ли пользователь загружать главы в указанный тайтл:
+/// только администратор или владелец/редактор незаблокированной команды, привязанной к тайтлу.
+/// Модератор без роли в команде права загрузки не получает.
+pub async fn can_upload_to_series(
+    state: &AppState,
+    user: Option<&AuthUser>,
+    series_id: i64,
+) -> bool {
+    let Some(u) = user else {
+        return false;
     };
+    if u.is_admin() {
+        return true;
+    }
+    if !state.is_teams_enabled() {
+        return false;
+    }
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1
+            FROM team_series ts
+            JOIN teams t ON t.id = ts.team_id
+            JOIN team_members tm ON tm.team_id = ts.team_id
+            WHERE ts.series_id = ?
+              AND tm.user_id = ?
+              AND tm.role IN ('owner', 'editor')
+              AND t.banned_at IS NULL
+        )",
+    )
+    .bind(series_id)
+    .bind(u.id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(false);
+    allowed
+}
+
+async fn handle_chapter_upload(
+    state: AppState,
+    uploader: AuthUser,
+    mut multipart: Multipart,
+    forced_series_id: Option<i64>,
+    ok_redirect: &str,
+    err_redirect_prefix: &str,
+) -> Response {
     let mut csrf_token = String::new();
     let mut series_id_str = String::new();
     let mut number_str = String::new();
@@ -549,26 +609,34 @@ pub async fn upload_chapter(
         }
     }
 
-    if !verify_csrf_token(&admin, &csrf_token) {
+    if !verify_csrf_token(&uploader, &csrf_token) {
         return forbidden_csrf();
     }
 
-    let Ok(series_id) = series_id_str.trim().parse::<i64>() else {
-        return redirect_err("Выберите тайтл");
+    let err_redir = |msg: &str| {
+        Redirect::to(&format!("{err_redirect_prefix}{}", url_encode(msg))).into_response()
+    };
+
+    let series_id = match forced_series_id {
+        Some(id) => id,
+        None => match series_id_str.trim().parse::<i64>() {
+            Ok(id) => id,
+            Err(_) => return err_redir("Выберите тайтл"),
+        },
     };
     let Ok(number) = number_str.trim().replace(',', ".").parse::<f64>() else {
-        return redirect_err("Укажите корректный номер главы (например, 1 или 12.5)");
+        return err_redir("Укажите корректный номер главы (например, 1 или 12.5)");
     };
 
     let pages = if let Some(zip_bytes) = archive_bytes {
         match media::extract_archive_images(&zip_bytes) {
             Ok(list) => list,
-            Err(err) => return redirect_err(&err),
+            Err(err) => return err_redir(&err),
         }
     } else {
         match media::prepare_uploaded_images(raw_images) {
             Ok(list) => list,
-            Err(err) => return redirect_err(&err),
+            Err(err) => return err_redir(&err),
         }
     };
 
@@ -589,9 +657,68 @@ pub async fn upload_chapter(
     )
     .await
     {
-        Ok(_) => Redirect::to("/admin?ok=chapter").into_response(),
-        Err(err) => redirect_err(&err),
+        Ok(_) => Redirect::to(ok_redirect).into_response(),
+        Err(err) => err_redir(&err),
     }
+}
+
+pub async fn upload_chapter(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    multipart: Multipart,
+) -> Response {
+    let admin = match require_admin(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    handle_chapter_upload(
+        state,
+        admin,
+        multipart,
+        None,
+        "/admin?ok=chapter",
+        "/admin?err=",
+    )
+    .await
+}
+
+/// POST /manga/{slug}/chapters — быстрая загрузка главы со страницы тайтла (admin или owner/editor команды тайтла).
+pub async fn upload_chapter_for_series(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(slug): Path<String>,
+    multipart: Multipart,
+) -> Response {
+    let Some(uploader) = user.clone() else {
+        return Redirect::to(&format!("/login?next=/manga/{slug}")).into_response();
+    };
+    let series_id: Option<i64> = sqlx::query_scalar("SELECT id FROM series WHERE slug = ?")
+        .bind(&slug)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    let Some(series_id) = series_id else {
+        return (StatusCode::NOT_FOUND, "Тайтл не найден").into_response();
+    };
+    if !can_upload_to_series(&state, Some(&uploader), series_id).await {
+        return (
+            StatusCode::FORBIDDEN,
+            "Загружать главы может только администратор или лидер/редактор команды",
+        )
+            .into_response();
+    }
+    let ok_url = format!("/manga/{slug}?ok=chapter");
+    let err_prefix = format!("/manga/{slug}?err=");
+    handle_chapter_upload(
+        state,
+        uploader,
+        multipart,
+        Some(series_id),
+        &ok_url,
+        &err_prefix,
+    )
+    .await
 }
 
 pub async fn recompress_pages(
@@ -1373,4 +1500,117 @@ pub async fn delete_forum_category(
 fn redirect_err_to(back: &str, msg: &str) -> Response {
     let encoded = url_encode(msg);
     Redirect::to(&format!("{back}?err={encoded}")).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_user(id: i64, role: &str) -> AuthUser {
+        AuthUser {
+            id,
+            username: format!("u{id}"),
+            display_name: format!("u{id}"),
+            bio: String::new(),
+            role: role.to_string(),
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            approved_at: None,
+            csrf_token: "csrf".to_string(),
+            unread_notifications: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn can_upload_to_series_enforces_admin_and_team_roles_without_mod() {
+        let pool = crate::db::init_pool("sqlite::memory:").await.expect("db");
+        let state = AppState {
+            pool: pool.clone(),
+            media_dir: std::env::temp_dir().join("mrv-admin-rbac-unused"),
+            cookie_secure: false,
+            trust_proxy: false,
+            public_base_url: String::new(),
+            rate_limiter: crate::auth::AuthRateLimiter::default(),
+            banner: std::sync::Arc::default(),
+            forum_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            forum_threaded_replies: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            teams_enabled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+
+        let admin_id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role) VALUES ('adm', 'h', 'admin') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mod_id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role) VALUES ('modu', 'h', 'mod') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let owner_id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role) VALUES ('own', 'h', 'user') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let editor_id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role) VALUES ('edt', 'h', 'user') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let member_id: i64 = sqlx::query_scalar(
+            "INSERT INTO users (username, password_hash, role) VALUES ('mem', 'h', 'user') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let series_id: i64 = sqlx::query_scalar(
+            "INSERT INTO series (slug, title) VALUES ('s-test', 'Test Series') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let team_id: i64 = sqlx::query_scalar(
+            "INSERT INTO teams (slug, name, owner_id) VALUES ('t1', 'Team 1', ?) RETURNING id",
+        )
+        .bind(owner_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO team_members (team_id, user_id, role) VALUES (?, ?, 'owner'), (?, ?, 'editor'), (?, ?, 'member')")
+            .bind(team_id)
+            .bind(owner_id)
+            .bind(team_id)
+            .bind(editor_id)
+            .bind(team_id)
+            .bind(member_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO team_series (team_id, series_id) VALUES (?, ?)")
+            .bind(team_id)
+            .bind(series_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        assert!(!can_upload_to_series(&state, None, series_id).await);
+        assert!(can_upload_to_series(&state, Some(&mk_user(admin_id, "admin")), series_id).await);
+        assert!(!can_upload_to_series(&state, Some(&mk_user(mod_id, "mod")), series_id).await);
+        assert!(can_upload_to_series(&state, Some(&mk_user(owner_id, "user")), series_id).await);
+        assert!(can_upload_to_series(&state, Some(&mk_user(editor_id, "user")), series_id).await);
+        assert!(!can_upload_to_series(&state, Some(&mk_user(member_id, "user")), series_id).await);
+
+        // Заблокированная команда теряет право загрузки
+        sqlx::query("UPDATE teams SET banned_at = '2026-12-20T00:00:00Z' WHERE id = ?")
+            .bind(team_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!can_upload_to_series(&state, Some(&mk_user(owner_id, "user")), series_id).await);
+    }
 }

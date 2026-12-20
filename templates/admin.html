@@ -25,101 +25,295 @@
     {% endif %}
 
     {% if active_tab == "content" %}
-      <div class="admin-grid">
-        <section class="admin-card">
-          <h2>Новый тайтл</h2>
-          <form method="post" action="/admin/series" enctype="multipart/form-data" class="admin-form">
-            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <label class="field">
-              <span>Название *</span>
-              <input type="text" name="title" required placeholder="Хидзуки-сан из полицейского участка…">
-            </label>
-            <div class="field-row">
-              <label class="field">
-                <span>Slug (опционально)</span>
-                <input type="text" name="slug" placeholder="сгенерируется сам">
-              </label>
-              <label class="field">
-                <span>Год</span>
-                <input type="number" name="year" min="1900" max="2100" placeholder="2026">
-              </label>
+      <div id="admin-content-root">
+        <!-- KPI Row -->
+        <div class="acontent-kpi-grid">
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Всего тайтлов</div>
+              <div class="acontent-kpi-val anews-tabular">{{ series.len() }}</div>
             </div>
-            <label class="field">
-              <span>Оригинальное / альт. названия</span>
-              <input type="text" name="alt_titles" placeholder="Hizuki of the Ginza Patrol">
-            </label>
-            <div class="field-row">
-              <label class="field">
-                <span>Формат</span>
-                <select name="format">
-                  <option value="manga">Манга</option>
-                  <option value="manhwa">Манхва</option>
-                  <option value="comic">Комикс</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>Направление чтения</span>
-                <select name="reading_direction">
-                  <option value="">По формату (RTL для манги)</option>
-                  <option value="rtl">RTL · справа налево</option>
-                  <option value="ltr">LTR · слева направо</option>
-                </select>
-              </label>
+            <div class="acontent-kpi-ic">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
             </div>
-            <div class="field-row">
-              <label class="field">
-                <span>Статус</span>
-                <select name="status">
-                  <option value="ongoing">Онгоинг</option>
-                  <option value="completed">Завершён</option>
-                  <option value="hiatus">Пауза</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>Возрастная метка</span>
-                <input type="text" name="age_rating" placeholder="16+ / 18+">
-              </label>
+          </div>
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Всего глав</div>
+              <div class="acontent-kpi-val anews-tabular">{{ total_chapters }}</div>
             </div>
-            <div class="field-row">
-              <label class="field">
-                <span>Автор</span>
-                <input type="text" name="author" placeholder="Имя автора">
-              </label>
-              <label class="field">
-                <span>Страна</span>
-                <input type="text" name="country" value="Япония">
-              </label>
+            <div class="acontent-kpi-ic">
+              <svg class="ic" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
             </div>
-            <label class="field">
-              <span>Жанры (через запятую)</span>
-              <input type="text" name="genres" placeholder="история, драма, детектив">
-            </label>
-            <label class="field">
-              <span>Описание</span>
-              <textarea name="description" rows="3" placeholder="Краткое описание…"></textarea>
-            </label>
-            <div class="field">
-              <span>Обложка (jpg / png / webp / gif)</span>
-              <label class="forum-file-picker file-picker-inline">
-                <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать обложку">Выбрать обложку</span>
-                <input type="file" name="cover" accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
-              </label>
+          </div>
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Черновиков</div>
+              <div class="acontent-kpi-val anews-tabular">{{ total_drafts }}</div>
             </div>
-            <button type="submit" class="btn-primary">Создать тайтл</button>
-          </form>
+            <div class="acontent-kpi-ic is-warn">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </div>
+          </div>
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Страниц (WebP)</div>
+              <div class="acontent-kpi-val anews-tabular">{{ total_pages }}</div>
+            </div>
+            <div class="acontent-kpi-ic is-ok">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Registry Card -->
+        <section class="anews-card">
+          <div class="acontent-head">
+            <div>
+              <div class="anews-card-title">
+                <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                <h3>Загруженные тайтлы и главы</h3>
+                <span class="anews-pill anews-tabular" id="acontent-visible-count">{{ series.len() }}</span>
+              </div>
+              <p class="anews-card-desc" style="margin:3px 0 0">Компактный реестр с поиском, фильтрами, страницами и быстрой загрузкой.</p>
+            </div>
+            <div class="acontent-head-actions">
+              <button type="button" class="btn-secondary" id="acontent-open-new-title" style="height:36px">+ Новый тайтл</button>
+              <button type="button" class="btn-primary forum-composer-submit" id="acontent-open-upload" style="height:36px" {% if series.is_empty() %}disabled{% endif %}>+ Загрузить главу</button>
+              {% if !series.is_empty() %}
+                <button type="button" class="text-btn" id="acontent-toggle-all">Развернуть все</button>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="acontent-toolbar">
+            <div class="anews-search-wrap" style="flex:1 1 260px">
+              <input type="search" id="acontent-search" class="anews-search-input" placeholder="Поиск по тайтлу, slug или главе…">
+            </div>
+            <div class="acontent-filters" role="group" aria-label="Фильтр тайтлов">
+              <button type="button" class="anews-filter-chip active" data-acontent-format="all">Все</button>
+              <button type="button" class="anews-filter-chip" data-acontent-format="Манга">Манга</button>
+              <button type="button" class="anews-filter-chip" data-acontent-format="Манхва">Манхва</button>
+              <button type="button" class="anews-filter-chip" data-acontent-format="Комикс">Комикс</button>
+              <button type="button" class="anews-filter-chip" id="acontent-drafts-toggle" aria-pressed="false">Есть черновики</button>
+            </div>
+          </div>
+
+          {% if series.is_empty() %}
+            <div class="empty-state" style="padding:36px 16px">
+              <div class="empty-title">Тайтлов пока нет</div>
+              <div>Нажмите «+ Новый тайтл», чтобы добавить первое произведение.</div>
+            </div>
+          {% else %}
+            <div class="acontent-series-list" id="acontent-series-list">
+              {% for s in series %}
+                <article class="acontent-series-card {% if series.len() <= 2 %}is-open{% endif %}"
+                         data-series-id="{{ s.id }}"
+                         data-format="{{ s.format_label }}"
+                         data-has-drafts="{% if s.draft_count > 0 %}1{% else %}0{% endif %}"
+                         data-search="{{ s.title }} {{ s.slug }} {% for ch in s.chapters %}{{ ch.label }} {{ ch.title }} {% endfor %}">
+                  <div class="acontent-series-head">
+                    <button type="button" class="acontent-series-toggle" data-acontent-toggle aria-expanded="{% if series.len() <= 2 %}true{% else %}false{% endif %}">
+                      <span class="acontent-chevron" aria-hidden="true">
+                        <svg class="ic" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+                      </span>
+                      <span class="acontent-cover-thumb">
+                        {% if !s.cover_url.is_empty() %}
+                          <img src="{{ s.cover_url }}" alt="" loading="lazy">
+                        {% else %}
+                          <span>{{ s.title.chars().next().unwrap_or('?') }}</span>
+                        {% endif %}
+                      </span>
+                      <span class="acontent-series-info">
+                        <span class="acontent-series-title-row">
+                          <span class="acontent-series-name">{{ s.title }}</span>
+                          <span class="acontent-slug">/manga/{{ s.slug }}</span>
+                        </span>
+                        <span class="acontent-badges">
+                          <span class="anews-badge anews-badge--muted">{{ s.format_label }}</span>
+                          <span class="anews-badge anews-badge--muted">{{ s.reading_direction }}</span>
+                          <span class="anews-badge anews-badge--announcement">{{ s.status_label }}</span>
+                          <span class="anews-badge anews-badge--accent">Глав: {{ s.chapters.len() }}</span>
+                          {% if s.draft_count > 0 %}
+                            <span class="anews-badge anews-badge--banner">Черновиков: {{ s.draft_count }}</span>
+                          {% endif %}
+                          <span class="anews-row-meta">{{ s.page_total }} стр.</span>
+                        </span>
+                      </span>
+                    </button>
+                    <div class="acontent-series-actions">
+                      <a href="/manga/{{ s.slug }}" class="text-btn" title="Открыть страницу тайтла">Открыть</a>
+                      <button type="button" class="btn-secondary acontent-quick-btn" data-acontent-quick-upload="{{ s.id }}">+ Глава</button>
+                      <a href="/admin/series/{{ s.id }}/edit" class="text-btn">Изменить</a>
+                      <form method="post" action="/admin/series/{{ s.id }}/delete" onsubmit="return confirm('Удалить тайтл «{{ s.title }}» и все его главы?')">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                        <button type="submit" class="text-btn danger">Удалить</button>
+                      </form>
+                    </div>
+                  </div>
+
+                  <div class="acontent-chapters-wrap">
+                    {% if s.chapters.is_empty() %}
+                      <div class="acontent-chapters-empty">
+                        <span>У этого тайтла пока нет глав.</span>
+                        <button type="button" class="btn-secondary acontent-quick-btn" data-acontent-quick-upload="{{ s.id }}">Загрузить первую главу</button>
+                      </div>
+                    {% else %}
+                      <div class="acontent-chapter-list">
+                        {% for ch in s.chapters %}
+                          <div class="acontent-chapter-row">
+                            <a href="/read/{{ ch.id }}" class="acontent-chapter-main">
+                              <span class="acontent-dot {% if ch.is_draft %}is-draft{% else %}is-pub{% endif %}" aria-hidden="true"></span>
+                              <span class="chapter-name">{{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}</span>
+                              <span class="acontent-chapter-meta">
+                                {% if ch.is_draft %}
+                                  <span class="anews-badge anews-badge--banner">Черновик</span>
+                                {% else %}
+                                  <span class="anews-badge anews-badge--ok">Опубликовано</span>
+                                {% endif %}
+                                <span class="anews-row-meta">id={{ ch.id }} · {{ ch.page_count }} стр.</span>
+                              </span>
+                            </a>
+                            <div class="acontent-chapter-actions">
+                              <a href="/admin/chapters/{{ ch.id }}/edit" class="text-btn">Изменить</a>
+                              <form method="post" action="/admin/chapters/{{ ch.id }}/toggle-status">
+                                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                                <button type="submit" class="text-btn">{% if ch.is_draft %}Опубликовать{% else %}В черновик{% endif %}</button>
+                              </form>
+                              <form method="post" action="/admin/chapters/{{ ch.id }}/delete" onsubmit="return confirm('Удалить главу?')">
+                                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                                <button type="submit" class="text-btn danger">Удалить</button>
+                              </form>
+                            </div>
+                          </div>
+                        {% endfor %}
+                      </div>
+                    {% endif %}
+                  </div>
+                </article>
+              {% endfor %}
+            </div>
+
+            <div class="empty-state" id="acontent-empty-filter" hidden style="padding:28px 16px">
+              <div class="empty-title">Ничего не найдено</div>
+              <div>Попробуйте изменить поисковый запрос или фильтр.</div>
+            </div>
+
+            <div class="acontent-pagination" id="acontent-pagination" hidden></div>
+          {% endif %}
         </section>
 
-        <section class="admin-card">
-          <h2>Загрузить главу</h2>
-          {% if series.is_empty() %}
-            <p class="setting-desc">Сначала создайте хотя бы один тайтл слева.</p>
-          {% else %}
-            <form method="post" action="/admin/chapters" enctype="multipart/form-data" class="admin-form">
-              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+        <!-- Модалка: Новый тайтл -->
+        <dialog class="anews-dialog acontent-dialog" id="acontent-new-title-dialog" aria-labelledby="acontent-nt-head">
+          <form method="post" action="/admin/series" enctype="multipart/form-data" class="anews-dialog-inner">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="anews-dialog-head">
+              <h3 id="acontent-nt-head">Новый тайтл</h3>
+              <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+            </div>
+
+            <div class="admin-form">
+              <label class="field">
+                <span>Название *</span>
+                <input type="text" name="title" id="acontent-nt-title" required placeholder="Хидзуки-сан из полицейского участка…">
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Slug (опционально)</span>
+                  <input type="text" name="slug" id="acontent-nt-slug" placeholder="сгенерируется сам">
+                </label>
+                <label class="field">
+                  <span>Год</span>
+                  <input type="number" name="year" min="1900" max="2100" placeholder="2026">
+                </label>
+              </div>
+              <label class="field">
+                <span>Оригинальное / альт. названия</span>
+                <input type="text" name="alt_titles" placeholder="Hizuki of the Ginza Patrol">
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Формат</span>
+                  <select name="format">
+                    <option value="manga">Манга</option>
+                    <option value="manhwa">Манхва</option>
+                    <option value="comic">Комикс</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Направление чтения</span>
+                  <select name="reading_direction">
+                    <option value="">По формату (RTL для манги)</option>
+                    <option value="rtl">RTL · справа налево</option>
+                    <option value="ltr">LTR · слева направо</option>
+                  </select>
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Статус</span>
+                  <select name="status">
+                    <option value="ongoing">Онгоинг</option>
+                    <option value="completed">Завершён</option>
+                    <option value="hiatus">Пауза</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Возрастная метка</span>
+                  <input type="text" name="age_rating" placeholder="16+ / 18+">
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Автор</span>
+                  <input type="text" name="author" placeholder="Имя автора">
+                </label>
+                <label class="field">
+                  <span>Страна</span>
+                  <input type="text" name="country" value="Япония">
+                </label>
+              </div>
+              <label class="field">
+                <span>Жанры (через запятую)</span>
+                <input type="text" name="genres" placeholder="история, драма, детектив">
+              </label>
+              <div class="acontent-desc-cover">
+                <label class="field">
+                  <span>Описание</span>
+                  <textarea name="description" rows="4" placeholder="Краткое описание…"></textarea>
+                </label>
+                <div class="field">
+                  <span>Обложка (2:3)</span>
+                  <div class="acontent-cover-preview" id="acontent-cover-preview">Нет обложки</div>
+                  <label class="forum-file-picker file-picker-inline" style="margin-top:6px;width:100%;justify-content:center">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать">Выбрать</span>
+                    <input type="file" name="cover" id="acontent-cover-input" accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="anews-dialog-foot">
+              <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Создать тайтл</button>
+            </div>
+          </form>
+        </dialog>
+
+        <!-- Модалка: Загрузить главу -->
+        <dialog class="anews-dialog acontent-dialog" id="acontent-upload-dialog" aria-labelledby="acontent-up-head">
+          <form method="post" action="/admin/chapters" enctype="multipart/form-data" class="anews-dialog-inner" data-upload-mode-root>
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="anews-dialog-head">
+              <h3 id="acontent-up-head">Загрузить главу</h3>
+              <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+            </div>
+
+            <div class="admin-form">
               <label class="field">
                 <span>Тайтл *</span>
-                <select name="series_id" required>
+                <select name="series_id" id="acontent-upload-series" required>
                   {% for s in series %}
                     <option value="{{ s.id }}">{{ s.title }} ({{ s.slug }})</option>
                   {% endfor %}
@@ -152,22 +346,31 @@
                   <input type="text" name="translator" placeholder="Команда">
                 </label>
               </div>
+
               <div class="field">
-                <span>Архив .cbz / .zip</span>
+                <span>Источник страниц</span>
+                <div class="anews-seg" role="group" aria-label="Источник страниц">
+                  <button type="button" class="anews-seg-btn active" data-upload-mode-btn="archive">Архив .cbz / .zip</button>
+                  <button type="button" class="anews-seg-btn" data-upload-mode-btn="images">Несколько изображений</button>
+                </div>
+              </div>
+
+              <div class="field" data-upload-panel="archive">
                 <label class="forum-file-picker file-picker-inline">
                   <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                   <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать архив (.cbz / .zip)">Выбрать архив (.cbz / .zip)</span>
                   <input type="file" name="archive" accept=".cbz,.zip" data-file-picker-input>
                 </label>
               </div>
-              <div class="field">
-                <span>Или выберите несколько изображений (сортировка натуральная: 2.jpg до 10.jpg)</span>
+
+              <div class="field" data-upload-panel="images" hidden>
                 <label class="forum-file-picker file-picker-inline">
                   <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-                  <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать страницы (несколько файлов)">Выбрать страницы (несколько файлов)</span>
+                  <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать страницы (натуральная сортировка)">Выбрать страницы (натуральная сортировка)</span>
                   <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
                 </label>
               </div>
+
               <label class="field">
                 <span>Сжатие страниц (строго WebP)</span>
                 <select name="compression_preset">
@@ -176,64 +379,15 @@
                   <option value="ultra">3500×4000 — сверхдетальная манга</option>
                 </select>
               </label>
-              <button type="submit" class="btn-primary">Загрузить главу</button>
-            </form>
-          {% endif %}
-        </section>
-      </div>
+            </div>
 
-      {% if !series.is_empty() %}
-        <section class="admin-card" style="margin-top:24px">
-          <h2>Загруженные тайтлы и главы</h2>
-          <div class="admin-list">
-            {% for s in series %}
-              <div class="admin-series-block">
-                <div class="admin-series-head">
-                  <div>
-                    <a href="/manga/{{ s.slug }}" class="chapter-name">{{ s.title }}</a>
-                    <span class="chapter-meta"> · /manga/{{ s.slug }} · {{ s.format_label }} · {{ s.reading_direction }}</span>
-                  </div>
-                  <div class="admin-series-actions">
-                    <a href="/admin/series/{{ s.id }}/edit" class="text-btn">Редактировать</a>
-                    <form method="post" action="/admin/series/{{ s.id }}/delete" onsubmit="return confirm('Удалить тайтл и все его главы?')">
-                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                      <button type="submit" class="text-btn danger">Удалить тайтл</button>
-                    </form>
-                  </div>
-                </div>
-                {% if s.chapters.is_empty() %}
-                  <div class="chapter-meta" style="padding:6px 0">Глав нет</div>
-                {% else %}
-                  <div class="chapter-list">
-                    {% for ch in s.chapters %}
-                      <div class="chapter-row">
-                        <a href="/read/{{ ch.id }}" class="chapter-main">
-                          <span class="chapter-name">
-                            {{ ch.label }}{% if !ch.title.is_empty() %} · {{ ch.title }}{% endif %}
-                            {% if ch.is_draft %}<span class="draft-badge">Черновик</span>{% endif %}
-                          </span>
-                          <span class="chapter-meta">id={{ ch.id }} · {{ ch.page_count }} стр.</span>
-                        </a>
-                        <a href="/admin/chapters/{{ ch.id }}/edit" class="text-btn">Редактировать</a>
-                        <form method="post" action="/admin/chapters/{{ ch.id }}/toggle-status">
-                          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                          <button type="submit" class="text-btn">
-                            {% if ch.is_draft %}Опубликовать{% else %}В черновик{% endif %}
-                          </button>
-                        </form>
-                        <form method="post" action="/admin/chapters/{{ ch.id }}/delete" onsubmit="return confirm('Удалить главу?')">
-                          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                          <button type="submit" class="text-btn danger">Удалить</button>
-                        </form>
-                      </div>
-                    {% endfor %}
-                  </div>
-                {% endif %}
-              </div>
-            {% endfor %}
-          </div>
-        </section>
-      {% endif %}
+            <div class="anews-dialog-foot">
+              <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Загрузить главу</button>
+            </div>
+          </form>
+        </dialog>
+      </div>
     {% else if active_tab == "media" %}
       <section class="admin-card">
         <h2>Сжатие текущих страниц в WebP</h2>

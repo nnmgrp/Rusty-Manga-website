@@ -18,14 +18,20 @@
     </a>
     <div class="topbar-title">{{ series.title }}</div>
     <div class="topbar-actions">
-      {% if nav.is_admin %}
-      <a href="/admin" class="icon-btn ghost">Загрузить главу</a>
+      {% if can_upload_chapter %}
+      <button type="button" class="btn-secondary" data-open-dialog="#detail-upload-dialog" style="height:34px">+ Добавить главу</button>
       {% endif %}
     </div>
   </div>
 </header>
 
 <div class="detail-container">
+  {% if !notice_ok.is_empty() %}
+    <div class="notice ok" style="margin-bottom:14px">{{ notice_ok }}</div>
+  {% endif %}
+  {% if !notice_err.is_empty() %}
+    <div class="notice err" style="margin-bottom:14px">{{ notice_err }}</div>
+  {% endif %}
   <div class="detail-layout">
     <section class="detail-left">
       <div class="detail-identity">
@@ -59,8 +65,8 @@
             <span>{{ primary_chapter_cta }}</span>
           </a>
         {% else %}
-          {% if nav.is_admin %}
-          <a href="/admin" class="btn-secondary" style="width:100%">Загрузить первую главу</a>
+          {% if can_upload_chapter %}
+          <button type="button" class="btn-secondary" data-open-dialog="#detail-upload-dialog" style="width:100%">+ Добавить первую главу</button>
           {% endif %}
         {% endif %}
       </div>
@@ -118,8 +124,8 @@
         {% if chapters.is_empty() %}
           <div class="empty-state" style="padding:40px 16px">
             <div class="empty-title">Глав пока нет</div>
-            {% if nav.is_admin %}
-            <div>Добавьте главу в <a href="/admin" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
+            {% if can_upload_chapter %}
+            <div><button type="button" class="btn-secondary" data-open-dialog="#detail-upload-dialog" style="margin-top:8px">+ Добавить главу</button></div>
             {% endif %}
           </div>
         {% else %}
@@ -148,6 +154,79 @@
     </section>
   </div>
 </div>
+{% if can_upload_chapter %}
+<dialog class="anews-dialog acontent-dialog" id="detail-upload-dialog" aria-labelledby="detail-up-head">
+  <form method="post" action="/manga/{{ series.slug }}/chapters" enctype="multipart/form-data" class="anews-dialog-inner" data-upload-mode-root>
+    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+    <div class="anews-dialog-head">
+      <h3 id="detail-up-head">Добавить главу · {{ series.title }}</h3>
+      <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+    </div>
+    <div class="admin-form">
+      <div class="field-row">
+        <label class="field">
+          <span>Номер главы *</span>
+          <input type="text" name="number" required placeholder="1 или 12.5">
+        </label>
+        <label class="field">
+          <span>Статус</span>
+          <select name="status">
+            <option value="published">Опубликовано</option>
+            <option value="draft">Черновик</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Название главы</span>
+        <input type="text" name="title" placeholder="Дежурство в переулке">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Подпись (опционально)</span>
+          <input type="text" name="label" placeholder="Глава 1">
+        </label>
+        <label class="field">
+          <span>Переводчик</span>
+          <input type="text" name="translator" placeholder="Команда">
+        </label>
+      </div>
+      <div class="field">
+        <span>Источник страниц</span>
+        <div class="anews-seg" role="group" aria-label="Источник страниц">
+          <button type="button" class="anews-seg-btn active" data-upload-mode-btn="archive">Архив .cbz / .zip</button>
+          <button type="button" class="anews-seg-btn" data-upload-mode-btn="images">Несколько изображений</button>
+        </div>
+      </div>
+      <div class="field" data-upload-panel="archive">
+        <label class="forum-file-picker file-picker-inline">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать архив (.cbz / .zip)">Выбрать архив (.cbz / .zip)</span>
+          <input type="file" name="archive" accept=".cbz,.zip" data-file-picker-input>
+        </label>
+      </div>
+      <div class="field" data-upload-panel="images" hidden>
+        <label class="forum-file-picker file-picker-inline">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+          <span class="forum-file-text" data-file-picker-name data-default-label="Выбрать страницы (натуральная сортировка)">Выбрать страницы (натуральная сортировка)</span>
+          <input type="file" name="images" multiple accept=".jpg,.jpeg,.png,.webp,.gif" data-file-picker-input>
+        </label>
+      </div>
+      <label class="field">
+        <span>Сжатие страниц (строго WebP)</span>
+        <select name="compression_preset">
+          <option value="standard" selected>1200×1706 — обычная манга</option>
+          <option value="detailed">2000×3000 — детальная манга</option>
+          <option value="ultra">3500×4000 — сверхдетальная манга</option>
+        </select>
+      </label>
+    </div>
+    <div class="anews-dialog-foot">
+      <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+      <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Загрузить главу</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% if !cover_full_url.is_empty() %}
 <dialog class="cover-lightbox" id="cover-lightbox" aria-label="Обложка в полном размере">
   <div class="cover-lightbox-inner" id="cover-lightbox-inner">

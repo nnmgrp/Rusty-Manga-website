@@ -149,6 +149,14 @@ pub fn clean_og_description(raw: &str, fallback: &str) -> String {
     }
 }
 
+#[derive(Deserialize, Default)]
+pub struct DetailQuery {
+    #[serde(default)]
+    pub ok: String,
+    #[serde(default)]
+    pub err: String,
+}
+
 #[derive(Template)]
 #[template(path = "detail.html")]
 struct DetailTemplate {
@@ -167,12 +175,16 @@ struct DetailTemplate {
     primary_chapter_cta: String,
     lib_status: String,
     user_rating: i64,
+    can_upload_chapter: bool,
+    notice_ok: String,
+    notice_err: String,
 }
 
 pub async fn series_detail(
     State(state): State<AppState>,
     OptionalUser(user): OptionalUser,
     Path(slug): Path<String>,
+    Query(q): Query<DetailQuery>,
 ) -> Response {
     let series = match sqlx::query_as::<_, SeriesRow>("SELECT * FROM series WHERE slug = ?")
         .bind(&slug)
@@ -268,6 +280,12 @@ pub async fn series_detail(
         "summary_large_image"
     };
     let genres = series.genres();
+    let can_upload_chapter =
+        crate::routes::admin::can_upload_to_series(&state, user.as_ref(), series.id).await;
+    let notice_ok = match q.ok.as_str() {
+        "chapter" => "Глава загружена и сжата в WebP.".to_string(),
+        _ => String::new(),
+    };
     let nav = NavContext::new("catalog", user.as_ref()).with_state(&state);
 
     HtmlTemplate(DetailTemplate {
@@ -286,6 +304,9 @@ pub async fn series_detail(
         primary_chapter_cta,
         lib_status,
         user_rating,
+        can_upload_chapter,
+        notice_ok,
+        notice_err: q.err,
     })
     .into_response()
 }
