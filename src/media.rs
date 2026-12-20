@@ -374,6 +374,64 @@ pub fn encode_forum_image_to_webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
     encode_image_to_lossy_webp(&prepared, (bytes.len() / 2).max(8192))
 }
 
+pub const MAX_FORUM_GIF_BYTES: usize = 10 * 1024 * 1024;
+const MAX_FORUM_GIF_DIM: u32 = 4096;
+
+/// Сохраняет загруженную картинку форума (в WebP до `1600px`) или, если `allow_gif == true`,
+/// оригинальный анимированный GIF до 10 МБ с проверкой заголовка. Возвращает `(rel_path, "image" | "gif")`.
+pub fn save_forum_upload(
+    media_dir: &Path,
+    uploader_id: i64,
+    bytes: &[u8],
+    allow_gif: bool,
+) -> Result<(String, &'static str), String> {
+    if bytes.is_empty() {
+        return Err("Файл изображения пуст".to_string());
+    }
+    let fmt = image::guess_format(bytes)
+        .map_err(|_| "Неподдерживаемый или повреждённый формат изображения".to_string())?;
+    let dir = media_dir.join("forum");
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку forum: {e}"))?;
+    let nonce = crate::auth::random_hex(4);
+
+    if fmt == image::ImageFormat::Gif {
+        if !allow_gif {
+            return Err("GIF-файлы разрешены только в комментариях, когда эта опция включена администратором.".to_string());
+        }
+        if bytes.len() > MAX_FORUM_GIF_BYTES {
+            return Err("GIF слишком большой (максимум 10 МБ)".to_string());
+        }
+        let dims = ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|e| format!("Не удалось прочитать GIF: {e}"))?
+            .into_dimensions()
+            .map_err(|e| format!("Некорректный GIF: {e}"))?;
+        if dims.0 == 0 || dims.1 == 0 || dims.0 > MAX_FORUM_GIF_DIM || dims.1 > MAX_FORUM_GIF_DIM {
+            return Err("Недопустимые размеры GIF (максимум 4096×4096)".to_string());
+        }
+        let rel = format!("forum/u-{uploader_id}-{nonce}.gif");
+        let target = media_dir.join(&rel);
+        let tmp = media_dir.join(format!("{rel}.tmp"));
+        fs::write(&tmp, bytes).map_err(|e| format!("Не удалось записать GIF: {e}"))?;
+        if let Err(err) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Не удалось сохранить GIF: {err}"));
+        }
+        return Ok((rel, "gif"));
+    }
+
+    let webp = encode_forum_image_to_webp(bytes)?;
+    let rel = format!("forum/u-{uploader_id}-{nonce}.webp");
+    let target = media_dir.join(&rel);
+    let tmp = media_dir.join(format!("{rel}.tmp"));
+    fs::write(&tmp, &webp).map_err(|e| format!("Не удалось записать изображение форума: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Не удалось сохранить изображение форума: {err}"));
+    }
+    Ok((rel, "image"))
+}
+
 /// Атомарно сохраняет картинку форума в `media_dir/forum/{prefix}-{id}-{nonce}.webp` и возвращает относительный путь `forum/...`.
 pub fn save_forum_image(
     media_dir: &Path,

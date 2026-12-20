@@ -79,6 +79,18 @@ pub struct SiteFlagsForm {
     #[serde(default)]
     pub forum_threaded_replies: Option<String>,
     #[serde(default)]
+    pub forum_max_images: String,
+    #[serde(default)]
+    pub allow_forum_comment_gifs: Option<String>,
+    #[serde(default)]
+    pub allow_user_forum_categories: Option<String>,
+    #[serde(default)]
+    pub forum_category_require_approval: Option<String>,
+    #[serde(default)]
+    pub forum_category_limit_day: String,
+    #[serde(default)]
+    pub forum_category_limit_week: String,
+    #[serde(default)]
     pub teams_enabled: Option<String>,
     #[serde(default)]
     pub allow_user_team_creation: Option<String>,
@@ -192,6 +204,16 @@ struct AdminTemplate {
     announcements: Vec<AnnouncementRow>,
     forum_enabled: bool,
     forum_threaded_replies: bool,
+    forum_max_images: i64,
+    allow_forum_comment_gifs: bool,
+    allow_user_forum_categories: bool,
+    forum_category_require_approval: bool,
+    forum_category_limit_day: i64,
+    forum_category_limit_week: i64,
+    forum_open_categories: usize,
+    forum_locked_categories: usize,
+    forum_topics_total: i64,
+    pending_forum_categories: i64,
     teams_enabled: bool,
     allow_user_team_creation: bool,
     forum_categories: Vec<AdminForumCategoryRow>,
@@ -297,6 +319,30 @@ pub async fn admin_page(
     let site_about = get_setting(&state.pool, "site_about", "").await;
     let forum_enabled = state.is_forum_enabled();
     let forum_threaded_replies = state.is_forum_threaded_replies();
+    let forum_max_images = get_setting(&state.pool, "forum_max_images", "5")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(5)
+        .clamp(0, 10);
+    let allow_forum_comment_gifs =
+        get_setting(&state.pool, "allow_forum_comment_gifs", "0").await == "1";
+    let allow_user_forum_categories =
+        get_setting(&state.pool, "allow_user_forum_categories", "0").await == "1";
+    let forum_category_require_approval =
+        get_setting(&state.pool, "forum_category_require_approval", "1").await != "0";
+    let forum_category_limit_day = get_setting(&state.pool, "forum_category_limit_day", "1")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(1)
+        .clamp(1, 20);
+    let forum_category_limit_week = get_setting(&state.pool, "forum_category_limit_week", "3")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(3)
+        .clamp(1, 50);
     let teams_enabled = state.is_teams_enabled();
     let allow_user_team_creation =
         crate::db::get_setting(&state.pool, "allow_user_team_creation", "0").await == "1";
@@ -324,11 +370,22 @@ pub async fn admin_page(
         "SELECT c.id, c.slug, c.name, c.description, c.sort_order, c.locked,
                 (SELECT COUNT(*) FROM forum_topics t WHERE t.category_id = c.id AND t.deleted = 0) AS topic_count
          FROM forum_categories c
+         WHERE c.status = 'approved'
          ORDER BY c.sort_order ASC, c.id ASC",
     )
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
+    let forum_locked_categories = forum_categories.iter().filter(|c| c.locked).count();
+    let forum_open_categories = forum_categories
+        .len()
+        .saturating_sub(forum_locked_categories);
+    let forum_topics_total: i64 = forum_categories.iter().map(|c| c.topic_count).sum();
+    let pending_forum_categories: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM forum_categories WHERE status = 'pending'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
 
     HtmlTemplate(AdminTemplate {
         nav: NavContext::new("admin", Some(&admin)).with_state(&state),
@@ -345,6 +402,16 @@ pub async fn admin_page(
         announcements,
         forum_enabled,
         forum_threaded_replies,
+        forum_max_images,
+        allow_forum_comment_gifs,
+        allow_user_forum_categories,
+        forum_category_require_approval,
+        forum_category_limit_day,
+        forum_category_limit_week,
+        forum_open_categories,
+        forum_locked_categories,
+        forum_topics_total,
+        pending_forum_categories,
         teams_enabled,
         allow_user_team_creation,
         forum_categories,
@@ -1363,8 +1430,55 @@ pub async fn update_site_flags(
     } else {
         "0"
     };
+    let max_images = form
+        .forum_max_images
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(5)
+        .clamp(0, 10)
+        .to_string();
+    let gif_val = if form.allow_forum_comment_gifs.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let user_cats_val = if form.allow_user_forum_categories.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let cat_approval_val = if form.forum_category_require_approval.is_some() {
+        "1"
+    } else {
+        "0"
+    };
+    let cat_day = form
+        .forum_category_limit_day
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(1)
+        .clamp(1, 20)
+        .to_string();
+    let cat_week = form
+        .forum_category_limit_week
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(3)
+        .clamp(1, 50)
+        .to_string();
     let _ = set_setting(&state.pool, "forum_enabled", forum_val).await;
     let _ = set_setting(&state.pool, "forum_threaded_replies", threaded_val).await;
+    let _ = set_setting(&state.pool, "forum_max_images", &max_images).await;
+    let _ = set_setting(&state.pool, "allow_forum_comment_gifs", gif_val).await;
+    let _ = set_setting(&state.pool, "allow_user_forum_categories", user_cats_val).await;
+    let _ = set_setting(
+        &state.pool,
+        "forum_category_require_approval",
+        cat_approval_val,
+    )
+    .await;
+    let _ = set_setting(&state.pool, "forum_category_limit_day", &cat_day).await;
+    let _ = set_setting(&state.pool, "forum_category_limit_week", &cat_week).await;
     let _ = set_setting(&state.pool, "teams_enabled", teams_val).await;
     let _ = set_setting(&state.pool, "allow_user_team_creation", team_create_val).await;
     state.refresh_feature_flags().await;

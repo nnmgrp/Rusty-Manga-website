@@ -33,7 +33,7 @@
           </label>
         </div>
 
-        <div class="forum-composer">
+        <div class="forum-composer" data-forum-upload-box data-upload-scope="topic" data-max-images="{{ forum_max_images }}" data-csrf="{{ nav.csrf_token }}">
           <div class="forum-composer-toolbar">
             <div class="forum-md-btns" role="toolbar" aria-label="Форматирование текста">
               <button type="button" class="forum-md-btn" data-md-wrap="**" title="Жирный"><strong>B</strong></button>
@@ -57,7 +57,21 @@
             </span>
           </div>
           <textarea name="body" class="forum-composer-textarea" rows="8" maxlength="8000">{{ body }}</textarea>
-          <div class="forum-composer-foot" style="justify-content:flex-end">
+          <div class="forum-upload-progress" data-forum-upload-progress hidden>
+            <div class="forum-upload-bar" data-forum-upload-bar></div>
+            <span class="forum-upload-pct" data-forum-upload-pct>0%</span>
+          </div>
+          <div class="forum-upload-status" data-forum-upload-status hidden></div>
+          <div class="forum-composer-foot">
+            {% if forum_max_images > 0 %}
+              <label class="forum-file-picker" data-tooltip="WebP до 25 МБ · GIF в темах запрещён" title="WebP до 25 МБ · GIF в темах запрещён">
+                <svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <span class="forum-file-text" data-forum-upload-label>Прикрепить фото (<span data-forum-upload-count>0</span>/{{ forum_max_images }})</span>
+                <input type="file" multiple accept=".jpg,.jpeg,.png,.webp" data-forum-multi-upload>
+              </label>
+            {% else %}
+              <span class="chapter-meta">Загрузка фото отключена</span>
+            {% endif %}
             <div class="forum-form-actions">
               <a href="/forum/t/{{ topic_id }}" class="btn-secondary" style="height:34px">Отмена</a>
               <button type="submit" class="btn-primary forum-composer-submit">Сохранить</button>

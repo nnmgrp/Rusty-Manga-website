@@ -17,12 +17,41 @@
       <div class="notice ok">{{ notice_ok }}</div>
     {% endif %}
 
-    {% if items.is_empty() && forum_items.is_empty() %}
+    {% if items.is_empty() && forum_items.is_empty() && category_requests.is_empty() %}
       <div class="empty-state">
-        <div class="empty-title">Открытых жалоб нет</div>
-        <div>Новые жалобы на комментарии к главам и на форуме появятся здесь.</div>
+        <div class="empty-title">Открытых жалоб и заявок нет</div>
+        <div>Новые жалобы на комментарии и запросы на категории форума появятся здесь.</div>
       </div>
     {% else %}
+      {% if !category_requests.is_empty() %}
+        <h2 style="margin:0 0 12px;font-size:15.5px">Запросы на категории форума ({{ category_requests.len() }})</h2>
+        <div class="report-list" style="margin-bottom:24px">
+          {% for req in category_requests %}
+            <div class="report-card">
+              <div class="report-head">
+                <span class="report-id">Категория #{{ req.id }}</span>
+                <span class="report-meta">от {{ req.author_name }} · {{ req.created_short() }} · <code>/forum?cat={{ req.slug }}</code></span>
+              </div>
+              <div class="report-comment">
+                <div style="font-weight:600">{{ req.name }}</div>
+                {% if !req.description.is_empty() %}
+                  <div class="report-text">{{ req.description }}</div>
+                {% endif %}
+              </div>
+              <div class="report-actions">
+                <form method="post" action="/mod/forum-categories/{{ req.id }}/approve">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="btn-secondary">Одобрить</button>
+                </form>
+                <form method="post" action="/mod/forum-categories/{{ req.id }}/reject">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <button type="submit" class="text-btn danger">Отклонить</button>
+                </form>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
       {% if !items.is_empty() %}
         <h2 style="margin:0 0 12px;font-size:15.5px">Комментарии к главам ({{ items.len() }})</h2>
         <div class="report-list" style="margin-bottom:24px">

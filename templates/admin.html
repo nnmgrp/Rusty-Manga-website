@@ -726,88 +726,210 @@
         </dialog>
       </div>
     {% else if active_tab == "forum" %}
-      <div class="admin-grid">
-        <section class="admin-card">
-          <h2>Новая категория форума</h2>
-          <form method="post" action="/admin/forum/categories" class="admin-form">
-            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <div class="field-row">
-              <label class="field">
-                <span>Название *</span>
-                <input type="text" name="name" required maxlength="64" placeholder="Обсуждение глав">
-              </label>
-              <label class="field">
-                <span>Slug (опционально)</span>
-                <input type="text" name="slug" maxlength="64" placeholder="сгенерируется сам">
-              </label>
+      <div id="admin-forum-root">
+        <div class="acontent-kpi-grid">
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Всего категорий</div>
+              <div class="acontent-kpi-val anews-tabular">{{ forum_categories.len() }}</div>
             </div>
-            <label class="field">
-              <span>Описание</span>
-              <input type="text" name="description" maxlength="240" placeholder="О чём эта категория">
-            </label>
-            <div class="field-row">
-              <label class="field">
-                <span>Порядок</span>
-                <input type="number" name="sort_order" value="0">
-              </label>
-              <label class="auth-remember" style="align-self:flex-end;height:38px">
-                <input type="checkbox" name="locked" value="1">
-                <span>Только модераторы</span>
-              </label>
+            <div class="acontent-kpi-ic">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
             </div>
-            <button type="submit" class="btn-primary">Создать категорию</button>
-          </form>
-        </section>
+          </div>
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Открытые</div>
+              <div class="acontent-kpi-val anews-tabular">{{ forum_open_categories }}</div>
+            </div>
+            <div class="acontent-kpi-ic is-ok">
+              <svg class="ic" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>
+            </div>
+          </div>
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Только модераторы</div>
+              <div class="acontent-kpi-val anews-tabular">{{ forum_locked_categories }}</div>
+            </div>
+            <div class="acontent-kpi-ic">
+              <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+          </div>
+          <div class="acontent-kpi">
+            <div>
+              <div class="acontent-kpi-label">Всего тем</div>
+              <div class="acontent-kpi-val anews-tabular">{{ forum_topics_total }}</div>
+            </div>
+            <div class="acontent-kpi-ic is-warn">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            </div>
+          </div>
+        </div>
 
-        <section class="admin-card">
-          <h2>Категории ({{ forum_categories.len() }})</h2>
+        {% if pending_forum_categories > 0 %}
+          <div class="notice ok" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <span>Заявки пользователей на новые категории: <strong>{{ pending_forum_categories }}</strong></span>
+            <a href="/mod/reports" class="btn-secondary" style="height:32px">Перейти к модерации →</a>
+          </div>
+        {% endif %}
+
+        <section class="anews-card">
+          <div class="acontent-head">
+            <div>
+              <div class="anews-card-title">
+                <h3>Категории форума</h3>
+                <span class="anews-pill anews-tabular" id="aforum-visible-count">{{ forum_categories.len() }}</span>
+              </div>
+              <p class="anews-card-desc" style="margin:3px 0 0">По 10 категорий на страницу с прокруткой списка.</p>
+            </div>
+            <div class="acontent-head-actions">
+              <a href="/forum" class="btn-secondary" style="height:36px">↗ Открыть /forum</a>
+              <button type="button" class="btn-primary forum-composer-submit" data-open-dialog="#aforum-create-dialog" style="height:36px">+ Новая категория</button>
+            </div>
+          </div>
+
+          <div class="acontent-toolbar">
+            <div class="anews-search-wrap" style="flex:1 1 260px">
+              <input type="search" id="aforum-search" class="anews-search-input" placeholder="Поиск по названию или slug…">
+            </div>
+            <div class="acontent-filters" role="group" aria-label="Фильтр категорий">
+              <button type="button" class="anews-filter-chip active" data-aforum-filter="all">Все</button>
+              <button type="button" class="anews-filter-chip" data-aforum-filter="open">Открытые</button>
+              <button type="button" class="anews-filter-chip" data-aforum-filter="locked">Модераторы</button>
+            </div>
+          </div>
+
           {% if forum_categories.is_empty() %}
-            <p class="setting-desc">Категорий пока нет.</p>
+            <div class="empty-state" style="padding:32px 16px">
+              <div class="empty-title">Категорий пока нет</div>
+              <div>Нажмите «+ Новая категория», чтобы создать первую.</div>
+            </div>
           {% else %}
-            <div class="admin-list">
+            <div class="aforum-list" id="aforum-list">
               {% for cat in forum_categories %}
-                <div class="admin-series-block">
-                  <form method="post" action="/admin/forum/categories/{{ cat.id }}/update" class="admin-form">
-                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                    <div class="admin-series-head">
-                      <span class="chapter-meta"><code>{{ cat.slug }}</code> · тем: {{ cat.topic_count }}</span>
-                      {% if cat.locked %}<span class="draft-badge">Закрыта</span>{% endif %}
+                <div class="aforum-row"
+                     data-locked="{% if cat.locked %}1{% else %}0{% endif %}"
+                     data-search="{{ cat.name }} {{ cat.slug }} {{ cat.description }}">
+                  <div class="aforum-row-main">
+                    <div class="anews-row-badges">
+                      <span class="anews-pill anews-tabular">#{{ cat.sort_order }}</span>
+                      <a href="/forum?cat={{ cat.slug }}" class="acontent-slug">/forum?cat={{ cat.slug }}</a>
+                      {% if cat.locked %}
+                        <span class="anews-badge anews-badge--accent">Модераторы</span>
+                      {% else %}
+                        <span class="anews-badge anews-badge--ok">Открытая</span>
+                      {% endif %}
+                      <span class="anews-row-meta">Тем: {{ cat.topic_count }}</span>
                     </div>
-                    <div class="field-row">
-                      <label class="field">
-                        <span>Название</span>
-                        <input type="text" name="name" required maxlength="64" value="{{ cat.name }}">
-                      </label>
-                      <label class="field">
-                        <span>Порядок</span>
-                        <input type="number" name="sort_order" value="{{ cat.sort_order }}">
-                      </label>
-                    </div>
-                    <label class="field">
-                      <span>Описание</span>
-                      <input type="text" name="description" maxlength="240" value="{{ cat.description }}">
-                    </label>
-                    <div class="admin-series-head" style="margin-bottom:0">
-                      <label class="auth-remember">
-                        <input type="checkbox" name="locked" value="1" {% if cat.locked %}checked{% endif %}>
-                        <span>Только модераторы</span>
-                      </label>
-                      <div class="admin-series-actions">
-                        <button type="submit" class="btn-secondary" style="height:34px;padding:0 12px">Сохранить</button>
-                      </div>
-                    </div>
-                  </form>
-                  {% if cat.topic_count == 0 %}
-                    <form method="post" action="/admin/forum/categories/{{ cat.id }}/delete" style="margin-top:8px" onsubmit="return confirm('Удалить категорию «{{ cat.name }}»?')">
-                      <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                      <button type="submit" class="text-btn danger">Удалить категорию</button>
-                    </form>
-                  {% endif %}
+                    <div class="anews-row-title">{{ cat.name }}</div>
+                    {% if !cat.description.is_empty() %}
+                      <div class="anews-row-excerpt">{{ cat.description }}</div>
+                    {% endif %}
+                  </div>
+                  <div class="anews-row-actions">
+                    <button type="button"
+                            class="text-btn"
+                            data-aforum-edit
+                            data-id="{{ cat.id }}"
+                            data-name="{{ cat.name }}"
+                            data-description="{{ cat.description }}"
+                            data-sort-order="{{ cat.sort_order }}"
+                            data-locked="{% if cat.locked %}1{% else %}0{% endif %}">Изменить</button>
+                    {% if cat.topic_count == 0 %}
+                      <form method="post" action="/admin/forum/categories/{{ cat.id }}/delete" onsubmit="return confirm('Удалить категорию «{{ cat.name }}»?')">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                        <button type="submit" class="text-btn danger">Удалить</button>
+                      </form>
+                    {% endif %}
+                  </div>
                 </div>
               {% endfor %}
             </div>
+
+            <div class="empty-state" id="aforum-empty-filter" hidden style="padding:28px 16px">
+              <div class="empty-title">Категории не найдены</div>
+              <div>Попробуйте изменить поисковый запрос или фильтр.</div>
+            </div>
+
+            <div class="acontent-pagination" id="aforum-pagination" hidden></div>
           {% endif %}
         </section>
+
+        <!-- Модалка: Новая категория -->
+        <dialog class="anews-dialog" id="aforum-create-dialog" aria-labelledby="aforum-cr-head">
+          <form method="post" action="/admin/forum/categories" class="anews-dialog-inner">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="anews-dialog-head">
+              <h3 id="aforum-cr-head">Новая категория форума</h3>
+              <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+            </div>
+            <div class="admin-form">
+              <div class="field-row">
+                <label class="field">
+                  <span>Название *</span>
+                  <input type="text" name="name" required maxlength="64" placeholder="Обсуждение глав">
+                </label>
+                <label class="field">
+                  <span>Slug (опционально)</span>
+                  <input type="text" name="slug" maxlength="64" placeholder="сгенерируется сам">
+                </label>
+              </div>
+              <label class="field">
+                <span>Описание</span>
+                <input type="text" name="description" maxlength="240" placeholder="О чём эта категория">
+              </label>
+              <div class="field-row-check">
+                <label class="field">
+                  <span>Порядок</span>
+                  <input type="number" name="sort_order" value="0">
+                </label>
+                <label class="auth-remember" style="height:38px">
+                  <input type="checkbox" name="locked" value="1">
+                  <span>Только модераторы</span>
+                </label>
+              </div>
+            </div>
+            <div class="anews-dialog-foot">
+              <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Создать категорию</button>
+            </div>
+          </form>
+        </dialog>
+
+        <!-- Модалка: Редактировать категорию -->
+        <dialog class="anews-dialog" id="aforum-edit-dialog" aria-labelledby="aforum-ed-head">
+          <form method="post" action="/admin/forum/categories/0/update" id="aforum-edit-form" class="anews-dialog-inner">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="anews-dialog-head">
+              <h3 id="aforum-ed-head">Редактировать категорию</h3>
+              <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+            </div>
+            <div class="admin-form">
+              <div class="field-row-check">
+                <label class="field">
+                  <span>Название *</span>
+                  <input type="text" name="name" id="aforum-edit-name" required maxlength="64">
+                </label>
+                <label class="field" style="width:120px">
+                  <span>Порядок</span>
+                  <input type="number" name="sort_order" id="aforum-edit-order" value="0">
+                </label>
+              </div>
+              <label class="field">
+                <span>Описание</span>
+                <input type="text" name="description" id="aforum-edit-desc" maxlength="240">
+              </label>
+              <label class="auth-remember">
+                <input type="checkbox" name="locked" id="aforum-edit-locked" value="1">
+                <span>Только модераторы</span>
+              </label>
+            </div>
+            <div class="anews-dialog-foot">
+              <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Сохранить</button>
+            </div>
+          </form>
+        </dialog>
       </div>
     {% else %}
       <section class="admin-card">
@@ -821,6 +943,32 @@
           <label class="auth-remember">
             <input type="checkbox" name="forum_threaded_replies" value="1" {% if forum_threaded_replies %}checked{% endif %}>
             <span>Включить ветки комментариев на форуме (цитата ответа и компактная плашка «↳ Автор ×»; если выключено — только <code>@username</code>)</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="allow_forum_comment_gifs" value="1" {% if allow_forum_comment_gifs %}checked{% endif %}>
+            <span>Разрешить анимированные GIF (до 10 МБ) <strong>только в комментариях</strong> форума (в шапке тем GIF всегда запрещён)</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="allow_user_forum_categories" value="1" {% if allow_user_forum_categories %}checked{% endif %}>
+            <span>Разрешить пользователям предлагать / создавать категории форума</span>
+          </label>
+          <label class="auth-remember">
+            <input type="checkbox" name="forum_category_require_approval" value="1" {% if forum_category_require_approval %}checked{% endif %}>
+            <span>Проверять новые категории пользователей через модерацию (<code>/mod/reports</code>)</span>
+          </label>
+          <div class="field-row" style="max-width:620px">
+            <label class="field">
+              <span>Лимит фото в теме/комментарии (0–10)</span>
+              <input type="number" name="forum_max_images" min="0" max="10" value="{{ forum_max_images }}">
+            </label>
+            <label class="field">
+              <span>Лимит категорий в сутки (польз.)</span>
+              <input type="number" name="forum_category_limit_day" min="1" max="20" value="{{ forum_category_limit_day }}">
+            </label>
+          </div>
+          <label class="field" style="max-width:304px">
+            <span>Лимит категорий в неделю (польз.)</span>
+            <input type="number" name="forum_category_limit_week" min="1" max="50" value="{{ forum_category_limit_week }}">
           </label>
           <label class="auth-remember">
             <input type="checkbox" name="teams_enabled" value="1" {% if teams_enabled %}checked{% endif %}>

@@ -261,7 +261,7 @@
 
     <div class="forum-reply-box">
       {% if topic.can_reply %}
-        <form method="post" action="/forum/t/{{ topic.id }}/reply" enctype="multipart/form-data" class="forum-composer" data-forum-partial-form data-forum-reply-form>
+        <form method="post" action="/forum/t/{{ topic.id }}/reply" enctype="multipart/form-data" class="forum-composer" data-forum-partial-form data-forum-reply-form data-forum-upload-box data-upload-scope="post" data-max-images="{{ topic.forum_max_images }}" data-allow-gif="{% if topic.allow_comment_gifs %}1{% else %}0{% endif %}" data-csrf="{{ topic.csrf_token }}">
           <input type="hidden" name="_csrf" value="{{ topic.csrf_token }}">
           <input type="hidden" name="parent_id" value="0" data-forum-parent-input>
 
@@ -296,13 +296,22 @@
           {% endif %}
 
           <textarea name="body" class="forum-composer-textarea" rows="3" maxlength="4000" placeholder="Напишите комментарий…"></textarea>
+          <div class="forum-upload-progress" data-forum-upload-progress hidden>
+            <div class="forum-upload-bar" data-forum-upload-bar></div>
+            <span class="forum-upload-pct" data-forum-upload-pct>0%</span>
+          </div>
+          <div class="forum-upload-status" data-forum-upload-status hidden></div>
 
           <div class="forum-composer-foot">
-            <label class="forum-file-picker" data-tooltip="Макс. размер файла: 25 МБ" title="Макс. размер файла: 25 МБ">
-              <svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-              <span class="forum-file-text" data-forum-file-name>Прикрепить фото</span>
-              <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp,.gif" data-forum-file-input>
-            </label>
+            {% if topic.forum_max_images > 0 %}
+              <label class="forum-file-picker" data-tooltip="{% if topic.allow_comment_gifs %}Фото до 25 МБ (WebP), GIF до 10 МБ{% else %}Фото до 25 МБ (WebP), GIF отключены{% endif %}" title="{% if topic.allow_comment_gifs %}Фото до 25 МБ (WebP), GIF до 10 МБ{% else %}Фото до 25 МБ (WebP), GIF отключены{% endif %}">
+                <svg class="ic" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                <span class="forum-file-text" data-forum-upload-label>Прикрепить фото (<span data-forum-upload-count>0</span>/{{ topic.forum_max_images }})</span>
+                <input type="file" multiple accept=".jpg,.jpeg,.png,.webp{% if topic.allow_comment_gifs %},.gif{% endif %}" data-forum-multi-upload>
+              </label>
+            {% else %}
+              <span class="chapter-meta">Загрузка фото отключена</span>
+            {% endif %}
             <button type="submit" class="btn-primary forum-composer-submit">
               <svg class="ic" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg>
               <span>Отправить</span>

@@ -116,12 +116,29 @@ impl ForumReportView {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct ForumCategoryRequestView {
+    id: i64,
+    slug: String,
+    name: String,
+    description: String,
+    created_at: String,
+    author_name: String,
+}
+
+impl ForumCategoryRequestView {
+    fn created_short(&self) -> String {
+        short_iso(&self.created_at)
+    }
+}
+
 #[derive(Template)]
 #[template(path = "reports.html")]
 struct ReportsTemplate {
     nav: NavContext,
     items: Vec<ReportView>,
     forum_items: Vec<ForumReportView>,
+    category_requests: Vec<ForumCategoryRequestView>,
     notice_ok: String,
 }
 
@@ -183,21 +200,105 @@ pub async fn reports_page(
     .await
     .unwrap_or_default();
 
+    let category_requests = sqlx::query_as::<_, ForumCategoryRequestView>(
+        "SELECT c.id, c.slug, c.name, c.description, c.created_at,
+                COALESCE(u.username, '—') AS author_name
+         FROM forum_categories c
+         LEFT JOIN users u ON u.id = c.created_by
+         WHERE c.status = 'pending'
+         ORDER BY c.created_at ASC, c.id ASC
+         LIMIT 50",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
     let nav = NavContext::new("mod", Some(&moderator)).with_state(&state);
     let notice_ok = match q.ok.as_str() {
         "resolved" => "Жалоба закрыта.",
         "dismissed" => "Жалоба отклонена.",
         "hidden" => "Комментарий скрыт, жалоба закрыта.",
         "deleted" => "Комментарий удалён, жалоба закрыта.",
+        "cat_approved" => "Категория форума одобрена.",
+        "cat_rejected" => "Заявка на категорию отклонена.",
         _ => "",
     };
     HtmlTemplate(ReportsTemplate {
         nav,
         items,
         forum_items,
+        category_requests,
         notice_ok: notice_ok.to_string(),
     })
     .into_response()
+}
+
+/// POST /mod/forum-categories/{id}/approve
+pub async fn approve_forum_category(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let res = sqlx::query(
+        "UPDATE forum_categories SET status = 'approved' WHERE id = ? AND status = 'pending'",
+    )
+    .bind(id)
+    .execute(&state.pool)
+    .await;
+    if res.map(|r| r.rows_affected() > 0).unwrap_or(false) {
+        log_action(
+            &state,
+            moderator.id,
+            "approve_forum_category",
+            "forum_category",
+            &id.to_string(),
+            "Одобрена заявка на категорию форума",
+        )
+        .await;
+    }
+    Redirect::to("/mod/reports?ok=cat_approved").into_response()
+}
+
+/// POST /mod/forum-categories/{id}/reject
+pub async fn reject_forum_category(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(id): Path<i64>,
+    Form(form): Form<CsrfForm>,
+) -> Response {
+    let moderator = match require_moderator(&user) {
+        Ok(u) => u.clone(),
+        Err(resp) => return resp,
+    };
+    if !verify_csrf_token(&moderator, &form._csrf) {
+        return forbidden_csrf();
+    }
+    let res = sqlx::query(
+        "UPDATE forum_categories SET status = 'rejected' WHERE id = ? AND status = 'pending'",
+    )
+    .bind(id)
+    .execute(&state.pool)
+    .await;
+    if res.map(|r| r.rows_affected() > 0).unwrap_or(false) {
+        log_action(
+            &state,
+            moderator.id,
+            "reject_forum_category",
+            "forum_category",
+            &id.to_string(),
+            "Отклонена заявка на категорию форума",
+        )
+        .await;
+    }
+    Redirect::to("/mod/reports?ok=cat_rejected").into_response()
 }
 
 async fn close_report(state: &AppState, report_id: i64, moderator_id: i64, status: &str) -> bool {

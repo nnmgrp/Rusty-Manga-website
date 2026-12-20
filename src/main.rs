@@ -88,6 +88,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let cleanup_pool = pool.clone();
+    let cleanup_media = cfg.media_dir.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3600));
         interval.tick().await;
@@ -101,6 +102,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(err) => {
                     tracing::warn!("Не удалось очистить просроченные сессии: {err}");
                 }
+            }
+            let orphan_removed =
+                routes::forum::cleanup_orphan_forum_uploads(&cleanup_pool, &cleanup_media).await;
+            if orphan_removed > 0 {
+                tracing::info!("Очищено неприкреплённых загрузок форума: {orphan_removed}");
             }
         }
     });
@@ -141,6 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(DefaultBodyLimit::max(28 * 1024 * 1024));
 
     let forum_upload_routes = Router::new()
+        .route("/forum/uploads", post(routes::forum::upload_forum_image))
         .route("/forum/topics", post(routes::forum::create_topic))
         .route("/forum/t/{id}/reply", post(routes::forum::reply_topic))
         .route(
@@ -192,6 +199,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/news", get(routes::news::news_page))
         .route("/forum", get(routes::forum::forum_index))
         .route("/forum/new", get(routes::forum::forum_new_page))
+        .route(
+            "/forum/categories/request",
+            post(routes::forum::request_forum_category),
+        )
         .route("/forum/t/{id}", get(routes::forum::forum_topic_page))
         .route(
             "/forum/t/{id}/partial",
@@ -410,6 +421,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/mod/forum-reports/{id}/delete",
             post(routes::moderation::delete_reported_forum_post),
+        )
+        .route(
+            "/mod/forum-categories/{id}/approve",
+            post(routes::moderation::approve_forum_category),
+        )
+        .route(
+            "/mod/forum-categories/{id}/reject",
+            post(routes::moderation::reject_forum_category),
         )
         .route("/mod/users", get(routes::moderation::users_page))
         .route("/mod/users/{id}/mute", post(routes::moderation::mute_user))

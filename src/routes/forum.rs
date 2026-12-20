@@ -2,7 +2,7 @@ use askama::Template;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::Form;
+use axum::{Form, Json};
 use serde::Deserialize;
 use sqlx::FromRow;
 
@@ -221,6 +221,8 @@ pub struct ForumTopicDetail {
     pub can_delete: bool,
     pub can_reply: bool,
     pub threaded_replies: bool,
+    pub forum_max_images: i64,
+    pub allow_comment_gifs: bool,
     pub reply_blocked_reason: String,
     pub created_ru: String,
     pub posts: Vec<ForumPostView>,
@@ -246,6 +248,8 @@ struct ForumTemplate {
     page: i64,
     total_pages: i64,
     can_create_topic: bool,
+    can_request_category: bool,
+    forum_category_require_approval: bool,
     initial_topic_id: i64,
     initial_topic: Option<ForumTopicDetail>,
     notice_ok: String,
@@ -258,6 +262,7 @@ struct ForumNewTemplate {
     nav: NavContext,
     categories: Vec<ForumCategoryItem>,
     selected_cat: String,
+    forum_max_images: i64,
     notice_err: String,
 }
 
@@ -270,6 +275,7 @@ struct ForumEditTemplate {
     body: String,
     categories: Vec<ForumCategoryItem>,
     selected_cat: String,
+    forum_max_images: i64,
     notice_err: String,
 }
 
@@ -424,11 +430,128 @@ async fn user_posting_block(pool: &sqlx::SqlitePool, user: &AuthUser) -> Option<
     None
 }
 
+#[derive(Clone, Copy)]
+struct ForumSettings {
+    max_images: i64,
+    allow_comment_gifs: bool,
+    allow_user_categories: bool,
+    category_require_approval: bool,
+    category_limit_day: i64,
+    category_limit_week: i64,
+}
+
+async fn load_forum_settings(pool: &sqlx::SqlitePool) -> ForumSettings {
+    let max_images = crate::db::get_setting(pool, "forum_max_images", "5")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(5)
+        .clamp(0, 10);
+    let allow_comment_gifs =
+        crate::db::get_setting(pool, "allow_forum_comment_gifs", "0").await == "1";
+    let allow_user_categories =
+        crate::db::get_setting(pool, "allow_user_forum_categories", "0").await == "1";
+    let category_require_approval =
+        crate::db::get_setting(pool, "forum_category_require_approval", "1").await != "0";
+    let category_limit_day = crate::db::get_setting(pool, "forum_category_limit_day", "1")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(1)
+        .clamp(1, 20);
+    let category_limit_week = crate::db::get_setting(pool, "forum_category_limit_week", "3")
+        .await
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(3)
+        .clamp(1, 50);
+    ForumSettings {
+        max_images,
+        allow_comment_gifs,
+        allow_user_categories,
+        category_require_approval,
+        category_limit_day,
+        category_limit_week,
+    }
+}
+
+/// Проверяет Markdown-ссылки `/media/forum/...` в тексте: лимит фото и запрет GIF в темах (или когда GIF выключены).
+fn validate_body_images(
+    body: &str,
+    extra_attachment_count: usize,
+    max_images: i64,
+    allow_gif: bool,
+) -> Result<Vec<String>, String> {
+    let urls = crate::markdown::extract_forum_image_urls(body);
+    let total = urls.len() + extra_attachment_count;
+    if total > max_images.max(0) as usize {
+        return Err(format!(
+            "Превышен лимит изображений (максимум {max_images})"
+        ));
+    }
+    if !allow_gif
+        && urls
+            .iter()
+            .any(|u| u.to_ascii_lowercase().ends_with(".gif"))
+    {
+        return Err(
+            "GIF-файлы запрещены в темах и доступны только в комментариях, если опция включена."
+                .to_string(),
+        );
+    }
+    Ok(urls)
+}
+
+async fn mark_uploads_attached(pool: &sqlx::SqlitePool, urls: &[String]) {
+    for url in urls {
+        if let Some(rel) = url.strip_prefix("/media/") {
+            let _ = sqlx::query("UPDATE forum_uploads SET attached = 1 WHERE rel_path = ?")
+                .bind(rel)
+                .execute(pool)
+                .await;
+        }
+    }
+}
+
+/// Удаляет неприкреплённые загрузки форума старше 24 часов с диска и из БД.
+pub async fn cleanup_orphan_forum_uploads(
+    pool: &sqlx::SqlitePool,
+    media_dir: &std::path::Path,
+) -> usize {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, rel_path FROM forum_uploads
+         WHERE attached = 0 AND created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-24 hours')
+         LIMIT 200",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut removed = 0usize;
+    for (id, rel) in rows {
+        if let Some(safe) = crate::thumbs::safe_media_rel(&rel) {
+            let abs = media_dir.join(safe);
+            if abs.is_file() {
+                let _ = std::fs::remove_file(&abs);
+            }
+        }
+        if sqlx::query("DELETE FROM forum_uploads WHERE id = ?")
+            .bind(id)
+            .execute(pool)
+            .await
+            .is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 async fn load_categories(pool: &sqlx::SqlitePool) -> Vec<ForumCategoryItem> {
     sqlx::query_as::<_, ForumCategoryItem>(
         "SELECT c.slug, c.name, c.description, c.locked,
                 (SELECT COUNT(*) FROM forum_topics t WHERE t.category_id = c.id AND t.deleted = 0) AS topic_count
          FROM forum_categories c
+         WHERE c.status = 'approved'
          ORDER BY c.sort_order ASC, c.id ASC",
     )
     .fetch_all(pool)
@@ -598,6 +721,7 @@ async fn load_topic_detail(
     let has_image = !image_url.is_empty();
     let can_delete = can_moderate || (viewer_id.is_some() && viewer_id == row.author_id);
 
+    let fsettings = load_forum_settings(&state.pool).await;
     Some(ForumTopicDetail {
         id: row.id,
         category_name: row.category_name,
@@ -621,6 +745,8 @@ async fn load_topic_detail(
         can_delete,
         can_reply,
         threaded_replies,
+        forum_max_images: fsettings.max_images,
+        allow_comment_gifs: fsettings.allow_comment_gifs,
         reply_blocked_reason,
         created_ru: ru_datetime(&row.created_at),
         posts,
@@ -821,13 +947,17 @@ pub async fn forum_index(
     };
     let initial_topic_id = initial_topic.as_ref().map(|t| t.id).unwrap_or(0);
 
+    let fsettings = load_forum_settings(&state.pool).await;
     let can_create_topic = match user.as_ref() {
         None => false,
         Some(u) => user_posting_block(&state.pool, u).await.is_none(),
     };
+    let can_request_category = can_create_topic && fsettings.allow_user_categories;
 
     let notice_ok = match q.ok.as_str() {
         "deleted" => "Тема удалена.".to_string(),
+        "cat_requested" => "Заявка на категорию отправлена на модерацию.".to_string(),
+        "cat_created" => "Категория создана.".to_string(),
         _ => String::new(),
     };
 
@@ -843,6 +973,8 @@ pub async fn forum_index(
         page: safe_page,
         total_pages,
         can_create_topic,
+        can_request_category,
+        forum_category_require_approval: fsettings.category_require_approval,
         initial_topic_id,
         initial_topic,
         notice_ok,
@@ -882,10 +1014,12 @@ pub async fn forum_new_page(
             .unwrap_or_default()
     };
 
+    let fsettings = load_forum_settings(&state.pool).await;
     HtmlTemplate(ForumNewTemplate {
         nav: NavContext::new("forum", Some(&user)).with_state(&state),
         categories,
         selected_cat,
+        forum_max_images: fsettings.max_images,
         notice_err: q.err,
     })
     .into_response()
@@ -975,11 +1109,22 @@ pub async fn create_topic(
         ))
         .into_response();
     }
+    let fsettings = load_forum_settings(&state.pool).await;
+    let extra_img = usize::from(image_bytes.is_some());
+    let md_urls = match validate_body_images(&body, extra_img, fsettings.max_images, false) {
+        Ok(u) => u,
+        Err(msg) => {
+            return Redirect::to(&format!("/forum/new?err={}", url_encode(&msg))).into_response();
+        }
+    };
+
     if let Some(ref bytes) = image_bytes {
-        if media::allowed_image_ext(&image_name).is_none() {
+        if media::allowed_image_ext(&image_name).is_none()
+            || image_name.to_ascii_lowercase().ends_with(".gif")
+        {
             return Redirect::to(&format!(
                 "/forum/new?err={}",
-                url_encode("Поддерживаются только изображения jpg, png, webp, gif")
+                url_encode("В темах поддерживаются только статичные изображения jpg, png, webp (GIF запрещён)")
             ))
             .into_response();
         }
@@ -992,13 +1137,14 @@ pub async fn create_topic(
         }
     }
 
-    let cat_row: Option<(i64, bool)> =
-        sqlx::query_as("SELECT id, locked FROM forum_categories WHERE LOWER(slug) = ?")
-            .bind(&category_slug)
-            .fetch_optional(&state.pool)
-            .await
-            .ok()
-            .flatten();
+    let cat_row: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT id, locked FROM forum_categories WHERE LOWER(slug) = ? AND status = 'approved'",
+    )
+    .bind(&category_slug)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
     let Some((cat_id, cat_locked)) = cat_row else {
         return Redirect::to(&format!(
             "/forum/new?err={}",
@@ -1071,6 +1217,7 @@ pub async fn create_topic(
             }
         }
     }
+    mark_uploads_attached(&state.pool, &md_urls).await;
 
     Redirect::to(&format!("/forum/t/{topic_id}?ok=created")).into_response()
 }
@@ -1264,7 +1411,18 @@ pub async fn reply_topic(
         )
         .await;
     }
+    let fsettings = load_forum_settings(&state.pool).await;
+    let md_urls = match validate_body_images(
+        &body,
+        usize::from(image_bytes.is_some()),
+        fsettings.max_images,
+        fsettings.allow_comment_gifs,
+    ) {
+        Ok(u) => u,
+        Err(msg) => return fail(state, user, msg, StatusCode::BAD_REQUEST).await,
+    };
     if let Some(ref bytes) = image_bytes {
+        let is_gif = image_name.to_ascii_lowercase().ends_with(".gif");
         if media::allowed_image_ext(&image_name).is_none() {
             return fail(
                 state,
@@ -1274,11 +1432,29 @@ pub async fn reply_topic(
             )
             .await;
         }
-        if bytes.len() > media::MAX_FORUM_IMAGE_BYTES {
+        if is_gif && !fsettings.allow_comment_gifs {
             return fail(
                 state,
                 user,
-                "Изображение слишком большое (максимум 25 МБ)".to_string(),
+                "GIF в комментариях отключены администратором".to_string(),
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+        }
+        let max_len = if is_gif {
+            media::MAX_FORUM_GIF_BYTES
+        } else {
+            media::MAX_FORUM_IMAGE_BYTES
+        };
+        if bytes.len() > max_len {
+            return fail(
+                state,
+                user,
+                if is_gif {
+                    "GIF слишком большой (максимум 10 МБ)".to_string()
+                } else {
+                    "Изображение слишком большое (максимум 25 МБ)".to_string()
+                },
                 StatusCode::BAD_REQUEST,
             )
             .await;
@@ -1330,12 +1506,14 @@ pub async fn reply_topic(
 
     if let Some(bytes) = image_bytes {
         let media_dir = state.media_dir.clone();
+        let allow_gif = fsettings.allow_comment_gifs;
+        let uploader_id = user.id;
         match tokio::task::spawn_blocking(move || {
-            media::save_forum_image(&media_dir, "post", post_id, &bytes)
+            media::save_forum_upload(&media_dir, uploader_id, &bytes, allow_gif)
         })
         .await
         {
-            Ok(Ok(rel)) => {
+            Ok(Ok((rel, _kind))) => {
                 let _ = sqlx::query("UPDATE forum_posts SET image_path = ? WHERE id = ?")
                     .bind(&rel)
                     .bind(post_id)
@@ -1365,6 +1543,7 @@ pub async fn reply_topic(
             }
         }
     }
+    mark_uploads_attached(&state.pool, &md_urls).await;
 
     let _ = sqlx::query(
         "UPDATE forum_topics SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
@@ -1663,6 +1842,7 @@ pub async fn edit_topic_page(
         .into_iter()
         .filter(|c| can_mod || !c.locked || c.slug == selected_cat)
         .collect();
+    let fsettings = load_forum_settings(&state.pool).await;
     HtmlTemplate(ForumEditTemplate {
         nav: NavContext::new("forum", Some(&user)).with_state(&state),
         topic_id,
@@ -1670,6 +1850,7 @@ pub async fn edit_topic_page(
         body,
         categories,
         selected_cat,
+        forum_max_images: fsettings.max_images,
         notice_err: q.err,
     })
     .into_response()
@@ -1731,16 +1912,33 @@ pub async fn edit_topic_submit(
         ))
         .into_response();
     }
+    let fsettings = load_forum_settings(&state.pool).await;
+    let md_urls = match validate_body_images(
+        &body,
+        usize::from(!image_path.is_empty()),
+        fsettings.max_images,
+        false,
+    ) {
+        Ok(u) => u,
+        Err(msg) => {
+            return Redirect::to(&format!(
+                "/forum/t/{topic_id}/edit?err={}",
+                url_encode(&msg)
+            ))
+            .into_response();
+        }
+    };
     let mut new_cat_id = current_cat_id;
     let cat_slug = form.category.trim().to_ascii_lowercase();
     if !cat_slug.is_empty() {
-        let cat_row: Option<(i64, bool)> =
-            sqlx::query_as("SELECT id, locked FROM forum_categories WHERE LOWER(slug) = ?")
-                .bind(&cat_slug)
-                .fetch_optional(&state.pool)
-                .await
-                .ok()
-                .flatten();
+        let cat_row: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT id, locked FROM forum_categories WHERE LOWER(slug) = ? AND status = 'approved'",
+        )
+        .bind(&cat_slug)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
         if let Some((cid, locked)) = cat_row {
             if !locked || user.can_moderate() || cid == current_cat_id {
                 new_cat_id = cid;
@@ -1758,6 +1956,7 @@ pub async fn edit_topic_submit(
     .bind(topic_id)
     .execute(&state.pool)
     .await;
+    mark_uploads_attached(&state.pool, &md_urls).await;
     Redirect::to(&format!("/forum/t/{topic_id}?ok=edited")).into_response()
 }
 
@@ -1818,6 +2017,33 @@ pub async fn edit_post_submit(
         return Redirect::to(&format!("/forum/t/{topic_id}?err={}", url_encode(msg)))
             .into_response();
     }
+    let fsettings = load_forum_settings(&state.pool).await;
+    let md_urls = match validate_body_images(
+        &body,
+        usize::from(!image_path.is_empty()),
+        fsettings.max_images,
+        fsettings.allow_comment_gifs,
+    ) {
+        Ok(u) => u,
+        Err(msg) => {
+            if as_partial {
+                if let Some(detail) = load_topic_detail(
+                    &state,
+                    Some(&user),
+                    topic_id,
+                    false,
+                    String::new(),
+                    msg.clone(),
+                )
+                .await
+                {
+                    return partial_response(detail, StatusCode::BAD_REQUEST);
+                }
+            }
+            return Redirect::to(&format!("/forum/t/{topic_id}?err={}", url_encode(&msg)))
+                .into_response();
+        }
+    };
     let _ = sqlx::query(
         "UPDATE forum_posts SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?",
     )
@@ -1825,6 +2051,7 @@ pub async fn edit_post_submit(
     .bind(post_id)
     .execute(&state.pool)
     .await;
+    mark_uploads_attached(&state.pool, &md_urls).await;
     if as_partial {
         if let Some(detail) = load_topic_detail(
             &state,
@@ -1840,6 +2067,261 @@ pub async fn edit_post_submit(
         }
     }
     Redirect::to(&format!("/forum/t/{topic_id}?ok=edited")).into_response()
+}
+
+/// POST /forum/uploads — асинхронная загрузка фото для вставки `![alt](/media/forum/...)` (с XHR-прогрессом).
+pub async fn upload_forum_image(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Форум выключен" })),
+        )
+            .into_response();
+    }
+    let Some(user) = user else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Требуется вход" })),
+        )
+            .into_response();
+    };
+    if let Some(msg) = user_posting_block(&state.pool, &user).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response();
+    }
+
+    let mut csrf_field = String::new();
+    let mut scope = "topic".to_string();
+    let mut file_bytes: Option<Vec<u8>> = None;
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or("").to_string();
+        match name.as_str() {
+            "_csrf" => csrf_field = field.text().await.unwrap_or_default(),
+            "scope" => {
+                scope = field
+                    .text()
+                    .await
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+            }
+            "file" | "image" => {
+                if let Ok(bytes) = field.bytes().await {
+                    if !bytes.is_empty() {
+                        file_bytes = Some(bytes.to_vec());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let csrf_hdr = headers
+        .get("x-csrf-token")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !verify_csrf_token(&user, csrf_field.trim()) && !verify_csrf_token(&user, csrf_hdr) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Неверный CSRF-токен" })),
+        )
+            .into_response();
+    }
+
+    let fsettings = load_forum_settings(&state.pool).await;
+    if fsettings.max_images <= 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Загрузка изображений на форуме отключена администратором" })),
+        )
+            .into_response();
+    }
+    let Some(bytes) = file_bytes else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Файл не выбран" })),
+        )
+            .into_response();
+    };
+    let clean_scope = if scope == "post" { "post" } else { "topic" };
+    let allow_gif = clean_scope == "post" && fsettings.allow_comment_gifs;
+    let media_dir = state.media_dir.clone();
+    let uid = user.id;
+    let saved = tokio::task::spawn_blocking(move || {
+        media::save_forum_upload(&media_dir, uid, &bytes, allow_gif)
+    })
+    .await;
+
+    let (rel, kind) = match saved {
+        Ok(Ok(pair)) => pair,
+        Ok(Err(err)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "Не удалось обработать изображение" })),
+            )
+                .into_response()
+        }
+    };
+
+    let _ = sqlx::query(
+        "INSERT INTO forum_uploads (rel_path, uploader_id, kind, scope, attached)
+         VALUES (?, ?, ?, ?, 0)",
+    )
+    .bind(&rel)
+    .bind(user.id)
+    .bind(kind)
+    .bind(clean_scope)
+    .execute(&state.pool)
+    .await;
+
+    Json(serde_json::json!({
+        "url": format!("/media/{rel}"),
+        "kind": kind,
+        "maxImages": fsettings.max_images,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct CategoryRequestForm {
+    #[serde(default)]
+    pub _csrf: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// POST /forum/categories/request — предложение новой категории пользователем с БД-лимитами и премодерацией.
+pub async fn request_forum_category(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Form(form): Form<CategoryRequestForm>,
+) -> Response {
+    if !is_forum_accessible(&state, user.as_ref()) {
+        return (StatusCode::NOT_FOUND, "Форум выключен").into_response();
+    }
+    let Some(user) = user else {
+        return Redirect::to("/login?next=/forum").into_response();
+    };
+    if !verify_csrf_token(&user, &form._csrf) {
+        return (StatusCode::FORBIDDEN, "Неверный CSRF-токен").into_response();
+    }
+    if let Some(msg) = user_posting_block(&state.pool, &user).await {
+        return Redirect::to(&format!("/forum?err={}", url_encode(&msg))).into_response();
+    }
+    let fsettings = load_forum_settings(&state.pool).await;
+    if !fsettings.allow_user_categories {
+        return (
+            StatusCode::FORBIDDEN,
+            "Создание категорий пользователями отключено администратором",
+        )
+            .into_response();
+    }
+
+    let name = form.name.trim();
+    if name.chars().count() < 2 || name.chars().count() > 64 {
+        return Redirect::to(&format!(
+            "/forum?err={}",
+            url_encode("Название категории должно быть от 2 до 64 символов")
+        ))
+        .into_response();
+    }
+    let raw_slug = if form.slug.trim().is_empty() {
+        media::slugify(name)
+    } else {
+        media::slugify(&form.slug)
+    };
+    let slug = if raw_slug.is_empty() {
+        format!("cat-{}", crate::auth::random_hex(3))
+    } else {
+        raw_slug
+    };
+    let description: String = form.description.trim().chars().take(240).collect();
+
+    if !user.can_moderate() {
+        let count_day: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM forum_categories
+             WHERE created_by = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')",
+        )
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+        if count_day >= fsettings.category_limit_day {
+            return Redirect::to(&format!(
+                "/forum?err={}",
+                url_encode(&format!(
+                    "Лимит создания категорий: не более {} в сутки",
+                    fsettings.category_limit_day
+                ))
+            ))
+            .into_response();
+        }
+        let count_week: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM forum_categories
+             WHERE created_by = ? AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')",
+        )
+        .bind(user.id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+        if count_week >= fsettings.category_limit_week {
+            return Redirect::to(&format!(
+                "/forum?err={}",
+                url_encode(&format!(
+                    "Лимит создания категорий: не более {} в неделю",
+                    fsettings.category_limit_week
+                ))
+            ))
+            .into_response();
+        }
+    }
+
+    let status = if fsettings.category_require_approval && !user.can_moderate() {
+        "pending"
+    } else {
+        "approved"
+    };
+    if let Err(err) = sqlx::query(
+        "INSERT INTO forum_categories (slug, name, description, sort_order, locked, status, created_by)
+         VALUES (?, ?, ?, 100, 0, ?, ?)",
+    )
+    .bind(&slug)
+    .bind(name)
+    .bind(&description)
+    .bind(status)
+    .bind(user.id)
+    .execute(&state.pool)
+    .await
+    {
+        return Redirect::to(&format!(
+            "/forum?err={}",
+            url_encode(&format!("Не удалось создать категорию (возможно, slug уже занят): {err}"))
+        ))
+        .into_response();
+    }
+    if status == "pending" {
+        Redirect::to("/forum?ok=cat_requested").into_response()
+    } else {
+        Redirect::to(&format!("/forum?cat={}&ok=cat_created", url_encode(&slug))).into_response()
+    }
 }
 
 /// POST /forum/t/{id}/delete
@@ -2526,6 +3008,90 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rcnt, 1);
+
+        let _ = std::fs::remove_dir_all(&state.media_dir);
+    }
+
+    #[test]
+    fn validate_body_images_enforces_limit_and_gif_policy() {
+        let two_webp = "![a](/media/forum/u-1-a.webp) ![b](/media/forum/u-1-b.webp)";
+        assert!(validate_body_images(two_webp, 0, 2, false).is_ok());
+        assert!(validate_body_images(two_webp, 1, 2, false).is_err());
+
+        let with_gif = "![g](/media/forum/u-1-g.gif)";
+        assert!(validate_body_images(with_gif, 0, 5, false).is_err());
+        assert!(validate_body_images(with_gif, 0, 5, true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn user_category_request_respects_approval_and_db_limits() {
+        let state = test_state().await;
+        let alice = test_user(&state, 1).await;
+
+        // Disabled by default -> 403
+        let r0 = request_forum_category(
+            State(state.clone()),
+            OptionalUser(Some(alice.clone())),
+            Form(CategoryRequestForm {
+                _csrf: alice.csrf_token.clone(),
+                name: "Артбуки".to_string(),
+                slug: String::new(),
+                description: "Тест".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(r0.status(), StatusCode::FORBIDDEN);
+
+        // Enable with pre-moderation + 1/day limit
+        let _ = crate::db::set_setting(&state.pool, "allow_user_forum_categories", "1").await;
+        let _ = crate::db::set_setting(&state.pool, "forum_category_require_approval", "1").await;
+        let _ = crate::db::set_setting(&state.pool, "forum_category_limit_day", "1").await;
+
+        let r1 = request_forum_category(
+            State(state.clone()),
+            OptionalUser(Some(alice.clone())),
+            Form(CategoryRequestForm {
+                _csrf: alice.csrf_token.clone(),
+                name: "Артбуки".to_string(),
+                slug: "artbooks".to_string(),
+                description: "Обсуждение".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(r1.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            r1.headers().get("location").and_then(|v| v.to_str().ok()),
+            Some("/forum?ok=cat_requested")
+        );
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM forum_categories WHERE slug = 'artbooks'")
+                .fetch_one(&state.pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "pending");
+
+        // Second request within 24h hits daily limit
+        let r2 = request_forum_category(
+            State(state.clone()),
+            OptionalUser(Some(alice.clone())),
+            Form(CategoryRequestForm {
+                _csrf: alice.csrf_token.clone(),
+                name: "Вторая".to_string(),
+                slug: "second".to_string(),
+                description: String::new(),
+            }),
+        )
+        .await;
+        let loc2 = r2
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(loc2.contains("err="));
+
+        // Hidden from approved categories until approved
+        let cats = load_categories(&state.pool).await;
+        assert!(!cats.iter().any(|c| c.slug == "artbooks"));
 
         let _ = std::fs::remove_dir_all(&state.media_dir);
     }

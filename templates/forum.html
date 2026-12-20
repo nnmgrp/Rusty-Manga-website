@@ -1,5 +1,37 @@
 {% extends "base.html" %}
-{% block title %}Форум — Читалка{% endblock %}
+{% block title %}Форум — Читалка{% if can_request_category %}
+<dialog class="anews-dialog" id="forum-cat-request-dialog" aria-labelledby="fcat-req-head">
+  <form method="post" action="/forum/categories/request" class="anews-dialog-inner">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+    <div class="anews-dialog-head">
+      <h3 id="fcat-req-head">Предложить категорию форума</h3>
+      <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+    </div>
+    <div class="admin-form">
+      <p class="setting-desc" style="margin:0">
+        {% if forum_category_require_approval %}Заявка будет проверена модератором перед появлением на форуме.{% else %}Категория появится сразу с учётом суточного и недельного лимитов.{% endif %}
+      </p>
+      <label class="field">
+        <span>Название * (2–64 символа)</span>
+        <input type="text" name="name" required minlength="2" maxlength="64" placeholder="Например: Обсуждение артбуков">
+      </label>
+      <label class="field">
+        <span>Slug (опционально)</span>
+        <input type="text" name="slug" maxlength="64" placeholder="сгенерируется сам">
+      </label>
+      <label class="field">
+        <span>Описание (до 240 символов)</span>
+        <input type="text" name="description" maxlength="240" placeholder="О чём эта категория">
+      </label>
+    </div>
+    <div class="anews-dialog-foot">
+      <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+      <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Отправить</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
 {% block content %}
 <header class="topbar forum-topbar">
   <div class="topbar-inner forum-topbar-inner">
@@ -8,6 +40,9 @@
       <div class="forum-topbar-sub">{{ stats_summary }} · <span id="forum-mode-subtitle">Лента</span></div>
     </div>
     <div class="topbar-actions">
+      {% if can_request_category %}
+        <button type="button" class="btn-secondary" data-open-dialog="#forum-cat-request-dialog" style="height:36px">+ Категория</button>
+      {% endif %}
       {% if can_create_topic %}
         <a href="/forum/new{% if !active_cat.is_empty() %}?cat={{ active_cat }}{% endif %}" class="btn-primary forum-new-btn">
           <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -281,4 +316,36 @@
   </div>
   <div class="forum-modal-body" id="forum-modal-body"></div>
 </dialog>
+{% if can_request_category %}
+<dialog class="anews-dialog" id="forum-cat-request-dialog" aria-labelledby="fcat-req-head">
+  <form method="post" action="/forum/categories/request" class="anews-dialog-inner">
+    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+    <div class="anews-dialog-head">
+      <h3 id="fcat-req-head">Предложить категорию форума</h3>
+      <button type="button" class="mobile-menu-close" data-dialog-close aria-label="Закрыть">&times;</button>
+    </div>
+    <div class="admin-form">
+      <p class="setting-desc" style="margin:0">
+        {% if forum_category_require_approval %}Заявка будет проверена модератором перед появлением на форуме.{% else %}Категория появится сразу с учётом суточного и недельного лимитов.{% endif %}
+      </p>
+      <label class="field">
+        <span>Название * (2–64 символа)</span>
+        <input type="text" name="name" required minlength="2" maxlength="64" placeholder="Например: Обсуждение артбуков">
+      </label>
+      <label class="field">
+        <span>Slug (опционально)</span>
+        <input type="text" name="slug" maxlength="64" placeholder="сгенерируется сам">
+      </label>
+      <label class="field">
+        <span>Описание (до 240 символов)</span>
+        <input type="text" name="description" maxlength="240" placeholder="О чём эта категория">
+      </label>
+    </div>
+    <div class="anews-dialog-foot">
+      <button type="button" class="btn-secondary" data-dialog-close style="height:36px">Отмена</button>
+      <button type="submit" class="btn-primary forum-composer-submit" style="height:36px">Отправить</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}

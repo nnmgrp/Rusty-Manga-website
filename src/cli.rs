@@ -234,6 +234,29 @@ pub async fn check_media(
             .fetch_all(pool)
             .await
             .unwrap_or_default();
+    let forum_bodies: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM forum_topics WHERE deleted = 0 AND body LIKE '%/media/forum/%'
+         UNION ALL
+         SELECT body FROM forum_posts WHERE deleted = 0 AND body LIKE '%/media/forum/%'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut forum_md_imgs: Vec<String> = Vec::new();
+    for b in forum_bodies {
+        for url in crate::markdown::extract_forum_image_urls(&b) {
+            if let Some(rel) = url.strip_prefix("/media/") {
+                forum_md_imgs.push(rel.to_string());
+            }
+        }
+    }
+    let forum_pending_recent: Vec<String> = sqlx::query_scalar(
+        "SELECT rel_path FROM forum_uploads
+         WHERE attached = 0 AND created_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-24 hours')",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
     let team_avatars: Vec<String> =
         sqlx::query_scalar("SELECT avatar_url FROM teams WHERE TRIM(avatar_url) != ''")
             .fetch_all(pool)
@@ -267,6 +290,8 @@ pub async fn check_media(
         .into_iter()
         .chain(forum_topic_imgs)
         .chain(forum_post_imgs)
+        .chain(forum_md_imgs)
+        .chain(forum_pending_recent)
     {
         match thumbs::safe_media_rel(&raw) {
             Some(rel) => {

@@ -1747,4 +1747,217 @@
 
     renderContentList(true);
   }
+
+  // Admin → Forum compact category registry (10 per page + scroll + edit modal)
+  var adminForumRoot = document.getElementById("admin-forum-root");
+  if (adminForumRoot) {
+    var F_PAGE_SIZE = 10;
+    var fPage = 1;
+    var fFilter = "all";
+    var fSearch = document.getElementById("aforum-search");
+    var fList = document.getElementById("aforum-list");
+    var fCount = document.getElementById("aforum-visible-count");
+    var fEmpty = document.getElementById("aforum-empty-filter");
+    var fPag = document.getElementById("aforum-pagination");
+
+    function renderForumCats(reset) {
+      if (!fList) return;
+      if (reset) fPage = 1;
+      var q = fSearch ? fSearch.value.trim().toLowerCase() : "";
+      var rows = Array.prototype.slice.call(fList.querySelectorAll(".aforum-row"));
+      var matched = rows.filter(function (row) {
+        var locked = row.getAttribute("data-locked") === "1";
+        var hay = (row.getAttribute("data-search") || "").toLowerCase();
+        var okF = fFilter === "all" || (fFilter === "locked" && locked) || (fFilter === "open" && !locked);
+        var okQ = !q || hay.indexOf(q) !== -1;
+        return okF && okQ;
+      });
+      var totalPages = Math.max(1, Math.ceil(matched.length / F_PAGE_SIZE));
+      if (fPage > totalPages) fPage = totalPages;
+      var start = (fPage - 1) * F_PAGE_SIZE;
+      var end = start + F_PAGE_SIZE;
+      rows.forEach(function (r) { r.hidden = true; });
+      matched.forEach(function (r, idx) { r.hidden = idx < start || idx >= end; });
+      if (fCount) fCount.textContent = String(matched.length);
+      if (fEmpty) fEmpty.hidden = matched.length !== 0;
+      if (fPag) {
+        if (totalPages <= 1) {
+          fPag.hidden = true;
+          fPag.innerHTML = "";
+        } else {
+          fPag.hidden = false;
+          var parts = [];
+          parts.push('<button type="button" class="acontent-page-btn" data-aforum-page="' + (fPage - 1) + '"' + (fPage <= 1 ? " disabled" : "") + ">←</button>");
+          for (var p = 1; p <= totalPages; p += 1) {
+            parts.push('<button type="button" class="acontent-page-btn' + (p === fPage ? " active" : "") + '" data-aforum-page="' + p + '">' + p + "</button>");
+          }
+          parts.push('<button type="button" class="acontent-page-btn" data-aforum-page="' + (fPage + 1) + '"' + (fPage >= totalPages ? " disabled" : "") + ">→</button>");
+          fPag.innerHTML = parts.join("");
+        }
+      }
+    }
+
+    if (fSearch) fSearch.addEventListener("input", function () { renderForumCats(true); });
+    adminForumRoot.querySelectorAll("[data-aforum-filter]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        fFilter = chip.getAttribute("data-aforum-filter") || "all";
+        adminForumRoot.querySelectorAll("[data-aforum-filter]").forEach(function (c) {
+          c.classList.toggle("active", c === chip);
+        });
+        renderForumCats(true);
+      });
+    });
+    if (fPag) {
+      fPag.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-aforum-page]");
+        if (!btn || btn.disabled) return;
+        var next = parseInt(btn.getAttribute("data-aforum-page") || "1", 10);
+        if (!isNaN(next) && next >= 1) {
+          fPage = next;
+          renderForumCats(false);
+        }
+      });
+    }
+
+    var fEditDlg = document.getElementById("aforum-edit-dialog");
+    var fEditForm = document.getElementById("aforum-edit-form");
+    var fEditName = document.getElementById("aforum-edit-name");
+    var fEditOrder = document.getElementById("aforum-edit-order");
+    var fEditDesc = document.getElementById("aforum-edit-desc");
+    var fEditLocked = document.getElementById("aforum-edit-locked");
+    adminForumRoot.addEventListener("click", function (ev) {
+      var btn = ev.target.closest("[data-aforum-edit]");
+      if (!btn || !fEditDlg || !fEditForm) return;
+      var id = btn.getAttribute("data-id") || "0";
+      fEditForm.setAttribute("action", "/admin/forum/categories/" + encodeURIComponent(id) + "/update");
+      if (fEditName) fEditName.value = btn.getAttribute("data-name") || "";
+      if (fEditDesc) fEditDesc.value = btn.getAttribute("data-description") || "";
+      if (fEditOrder) fEditOrder.value = btn.getAttribute("data-sort-order") || "0";
+      if (fEditLocked) fEditLocked.checked = btn.getAttribute("data-locked") === "1";
+      if (typeof fEditDlg.showModal === "function") fEditDlg.showModal();
+    });
+    renderForumCats(true);
+  }
+
+  // Forum multi-image XHR upload with real progress bar, counter N/limit, and Markdown insertion
+  function countForumMdImages(text) {
+    var re = /!\[[^\]]*\]\(\/media\/forum\/[^)\s]+\.(?:webp|gif)\)/gi;
+    var matches = (text || "").match(re);
+    return matches ? matches.length : 0;
+  }
+
+  function refreshForumUploadCounter(box) {
+    if (!box) return;
+    var ta = box.querySelector("textarea[name='body']");
+    var countEl = box.querySelector("[data-forum-upload-count]");
+    if (ta && countEl) {
+      countEl.textContent = String(countForumMdImages(ta.value));
+    }
+  }
+
+  function uploadForumFiles(box, files) {
+    if (!box || !files || !files.length) return;
+    var ta = box.querySelector("textarea[name='body']");
+    var scope = box.getAttribute("data-upload-scope") || "topic";
+    var maxImages = parseInt(box.getAttribute("data-max-images") || "0", 10) || 0;
+    var csrf = box.getAttribute("data-csrf") || "";
+    var prog = box.querySelector("[data-forum-upload-progress]");
+    var bar = box.querySelector("[data-forum-upload-bar]");
+    var pctEl = box.querySelector("[data-forum-upload-pct]");
+    var statusEl = box.querySelector("[data-forum-upload-status]");
+    if (!ta) return;
+
+    function showErr(msg) {
+      if (!statusEl) return;
+      statusEl.textContent = msg;
+      statusEl.hidden = false;
+    }
+    if (statusEl) statusEl.hidden = true;
+
+    var current = countForumMdImages(ta.value);
+    var remaining = maxImages - current;
+    if (remaining <= 0) {
+      showErr("Достигнут лимит изображений (" + maxImages + ").");
+      return;
+    }
+    var queue = Array.prototype.slice.call(files, 0, remaining);
+    if (files.length > remaining) {
+      showErr("Будут загружены только первые " + remaining + " фото (лимит: " + maxImages + ").");
+    }
+
+    var idx = 0;
+    function next() {
+      if (idx >= queue.length) {
+        if (prog) prog.hidden = true;
+        refreshForumUploadCounter(box);
+        return;
+      }
+      var file = queue[idx];
+      idx += 1;
+      var fd = new FormData();
+      fd.append("_csrf", csrf);
+      fd.append("scope", scope);
+      fd.append("file", file);
+
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "/forum/uploads", true);
+      xhr.setRequestHeader("X-CSRF-Token", csrf);
+      if (prog) prog.hidden = false;
+      if (bar) bar.style.setProperty("--upload-pct", "0%");
+      if (pctEl) pctEl.textContent = "0%";
+      xhr.upload.addEventListener("progress", function (ev) {
+        if (!ev.lengthComputable) return;
+        var p = Math.round((ev.loaded / ev.total) * 100);
+        if (bar) bar.style.setProperty("--upload-pct", p + "%");
+        if (pctEl) pctEl.textContent = p + "%";
+      });
+      xhr.onload = function () {
+        var data = null;
+        try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) {}
+        if (xhr.status >= 200 && xhr.status < 300 && data && data.url) {
+          var snippet = "\n![фото](" + data.url + ")\n";
+          var pos = ta.selectionStart || ta.value.length;
+          ta.setRangeText(snippet, pos, ta.selectionEnd || pos, "end");
+          ta.focus();
+          refreshForumUploadCounter(box);
+          next();
+        } else {
+          if (prog) prog.hidden = true;
+          showErr((data && data.error) || "Ошибка загрузки файла (" + xhr.status + ").");
+        }
+      };
+      xhr.onerror = function () {
+        if (prog) prog.hidden = true;
+        showErr("Ошибка сети при загрузке файла.");
+      };
+      xhr.send(fd);
+    }
+    next();
+  }
+
+  document.addEventListener("change", function (ev) {
+    var multi = ev.target.closest("[data-forum-multi-upload]");
+    if (!multi) return;
+    var box = multi.closest("[data-forum-upload-box]");
+    if (box && multi.files && multi.files.length) {
+      uploadForumFiles(box, multi.files);
+      multi.value = "";
+    }
+  });
+  document.addEventListener("input", function (ev) {
+    var ta = ev.target.closest("[data-forum-upload-box] textarea[name='body']");
+    if (ta) refreshForumUploadCounter(ta.closest("[data-forum-upload-box]"));
+  });
+  document.addEventListener("paste", function (ev) {
+    var ta = ev.target.closest("[data-forum-upload-box] textarea[name='body']");
+    if (!ta || !ev.clipboardData || !ev.clipboardData.files || !ev.clipboardData.files.length) return;
+    var imgFiles = Array.prototype.filter.call(ev.clipboardData.files, function (f) {
+      return f.type && f.type.indexOf("image/") === 0;
+    });
+    if (imgFiles.length) {
+      ev.preventDefault();
+      uploadForumFiles(ta.closest("[data-forum-upload-box]"), imgFiles);
+    }
+  });
+  document.querySelectorAll("[data-forum-upload-box]").forEach(refreshForumUploadCounter);
 })();
