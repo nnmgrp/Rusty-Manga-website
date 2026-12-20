@@ -1,5 +1,7 @@
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use sqlx::SqlitePool;
 
@@ -191,6 +193,249 @@ pub async fn run_backup(
     Ok(())
 }
 
+const ACTIVE_TMP_MAX_AGE: Duration = Duration::from_secs(3600);
+const CHECK_MEDIA_PRINT_LIMIT: usize = 50;
+
+#[derive(Debug, Default)]
+pub struct MediaCheckReport {
+    pub missing: Vec<String>,
+    pub orphans: Vec<(String, u64)>,
+    pub orphan_bytes: u64,
+    pub pruned_files: usize,
+    pub pruned_bytes: u64,
+    pub pruned_dirs: usize,
+}
+
+pub async fn check_media(
+    pool: &SqlitePool,
+    media_dir: &Path,
+    prune: bool,
+) -> Result<MediaCheckReport, Box<dyn std::error::Error>> {
+    let covers: Vec<String> =
+        sqlx::query_scalar("SELECT cover_path FROM series WHERE TRIM(cover_path) != ''")
+            .fetch_all(pool)
+            .await?;
+    let pages: Vec<String> =
+        sqlx::query_scalar("SELECT file_path FROM chapter_pages WHERE TRIM(file_path) != ''")
+            .fetch_all(pool)
+            .await?;
+    let avatars: Vec<String> =
+        sqlx::query_scalar("SELECT avatar_url FROM users WHERE TRIM(avatar_url) != ''")
+            .fetch_all(pool)
+            .await?;
+
+    let mut required = BTreeSet::new();
+    let mut allowed = HashSet::new();
+    let mut invalid_missing = BTreeSet::new();
+
+    for raw in covers {
+        match thumbs::safe_media_rel(&raw) {
+            Some(rel) => {
+                if let Some(thumb_rel) = thumbs::thumb_rel_path(&rel) {
+                    allowed.insert(thumb_rel);
+                }
+                allowed.insert(rel.clone());
+                required.insert(rel);
+            }
+            None => {
+                invalid_missing.insert(raw);
+            }
+        }
+    }
+    for raw in pages {
+        match thumbs::safe_media_rel(&raw) {
+            Some(rel) => {
+                allowed.insert(rel.clone());
+                required.insert(rel);
+            }
+            None => {
+                invalid_missing.insert(raw);
+            }
+        }
+    }
+    for raw in avatars {
+        if let Some(local) = raw.trim().strip_prefix("/media/") {
+            match thumbs::safe_media_rel(local) {
+                Some(rel) => {
+                    allowed.insert(rel.clone());
+                    required.insert(rel);
+                }
+                None => {
+                    invalid_missing.insert(raw);
+                }
+            }
+        }
+    }
+
+    let media_dir = media_dir.to_path_buf();
+    let report = tokio::task::spawn_blocking(move || {
+        let mut report = MediaCheckReport::default();
+        for bad in invalid_missing {
+            report.missing.push(bad);
+        }
+        for rel in required {
+            if !media_dir.join(&rel).is_file() {
+                report.missing.push(rel);
+            }
+        }
+
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        collect_media_entries(&media_dir, &media_dir, &mut dirs, &mut files);
+
+        let now = SystemTime::now();
+        for (rel, len, modified) in files {
+            if allowed.contains(&rel) {
+                continue;
+            }
+            if is_active_tmp(&rel, modified, now) {
+                continue;
+            }
+            report.orphan_bytes = report.orphan_bytes.saturating_add(len);
+            report.orphans.push((rel, len));
+        }
+        report.orphans.sort_by(|a, b| a.0.cmp(&b.0));
+
+        if prune {
+            for (rel, len) in &report.orphans {
+                if fs::remove_file(media_dir.join(rel)).is_ok() {
+                    report.pruned_files += 1;
+                    report.pruned_bytes = report.pruned_bytes.saturating_add(*len);
+                }
+            }
+            // Удаляем только опустевшие подпапки, не трогая сам корень media_dir.
+            dirs.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| b.cmp(a)));
+            for dir_rel in dirs {
+                if fs::remove_dir(media_dir.join(dir_rel)).is_ok() {
+                    report.pruned_dirs += 1;
+                }
+            }
+        }
+
+        report
+    })
+    .await?;
+
+    Ok(report)
+}
+
+fn collect_media_entries(
+    root: &Path,
+    current: &Path,
+    dirs: &mut Vec<String>,
+    files: &mut Vec<(String, u64, Option<SystemTime>)>,
+) {
+    let Ok(entries) = fs::read_dir(current) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(rel_path) = path.strip_prefix(root) else {
+            continue;
+        };
+        let rel = rel_path.to_string_lossy().replace('\\', "/");
+        if meta.is_dir() {
+            dirs.push(rel);
+            collect_media_entries(root, &path, dirs, files);
+        } else if meta.is_file() {
+            files.push((rel, meta.len(), meta.modified().ok()));
+        }
+    }
+}
+
+fn is_active_tmp(rel: &str, modified: Option<SystemTime>, now: SystemTime) -> bool {
+    if !rel.ends_with(".tmp") {
+        return false;
+    }
+    let Some(mtime) = modified else {
+        return false;
+    };
+    now.duration_since(mtime)
+        .map(|age| age < ACTIVE_TMP_MAX_AGE)
+        .unwrap_or(true)
+}
+
+pub async fn run_check_media(
+    pool: &SqlitePool,
+    media_dir: &Path,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut prune = false;
+    for arg in args {
+        match arg.as_str() {
+            "--prune" => prune = true,
+            other => {
+                eprintln!(
+                    "Неизвестный аргумент '{other}'. Использование:\n  cargo run -- check-media [--prune]"
+                );
+                std::process::exit(2);
+            }
+        }
+    }
+
+    let report = check_media(pool, media_dir, prune).await?;
+
+    println!(
+        "Проверка медиа ({}): missing = {}, orphans = {} ({}).",
+        media_dir.display(),
+        report.missing.len(),
+        report.orphans.len(),
+        thumbs::format_bytes_human(i128::from(report.orphan_bytes)),
+    );
+
+    if !report.missing.is_empty() {
+        println!("Отсутствуют на диске ({}):", report.missing.len());
+        for rel in report.missing.iter().take(CHECK_MEDIA_PRINT_LIMIT) {
+            println!("  - {rel}");
+        }
+        if report.missing.len() > CHECK_MEDIA_PRINT_LIMIT {
+            println!(
+                "  ... и ещё {}",
+                report.missing.len() - CHECK_MEDIA_PRINT_LIMIT
+            );
+        }
+    }
+
+    if !report.orphans.is_empty() {
+        println!(
+            "Файлы без ссылок в БД ({}, {}):",
+            report.orphans.len(),
+            thumbs::format_bytes_human(i128::from(report.orphan_bytes))
+        );
+        for (rel, len) in report.orphans.iter().take(CHECK_MEDIA_PRINT_LIMIT) {
+            println!(
+                "  - {rel} ({})",
+                thumbs::format_bytes_human(i128::from(*len))
+            );
+        }
+        if report.orphans.len() > CHECK_MEDIA_PRINT_LIMIT {
+            println!(
+                "  ... и ещё {}",
+                report.orphans.len() - CHECK_MEDIA_PRINT_LIMIT
+            );
+        }
+        if !prune {
+            println!("Режим только чтения: для удаления сирот запустите `cargo run -- check-media --prune`.");
+        }
+    }
+
+    if prune {
+        println!(
+            "Удалено: файлов {}, пустых папок {}, освобождено {}.",
+            report.pruned_files,
+            report.pruned_dirs,
+            thumbs::format_bytes_human(i128::from(report.pruned_bytes))
+        );
+    } else if report.missing.is_empty() && report.orphans.is_empty() {
+        println!("Несоответствий не найдено.");
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +506,85 @@ mod tests {
         assert_eq!(title, "Демо");
 
         check_pool.close().await;
+        pool.close().await;
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn check_media_finds_missing_orphans_and_prunes_safely() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "mrv_check_media_test_{}_{nanos}",
+            std::process::id()
+        ));
+        let covers = dir.join("covers");
+        let ch_dir = dir.join("series").join("1").join("ch-1");
+        let orphan_dir = dir.join("series").join("99").join("ch-99");
+        fs::create_dir_all(&covers).unwrap();
+        fs::create_dir_all(&ch_dir).unwrap();
+        fs::create_dir_all(&orphan_dir).unwrap();
+
+        fs::write(covers.join("hero.png"), b"cover").unwrap();
+        fs::write(covers.join("hero.thumb.jpg"), b"thumb").unwrap();
+        fs::write(ch_dir.join("001.png"), b"page1").unwrap();
+        fs::write(orphan_dir.join("old.png"), b"orphan-data").unwrap();
+        fs::write(covers.join(".hero.thumb.jpg.1.tmp"), b"active-tmp").unwrap();
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrate");
+        sqlx::query("INSERT INTO series (id, slug, title, cover_path) VALUES (1, 'hero', 'Hero', 'covers/hero.png')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO chapters (id, series_id, number) VALUES (1, 1, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO chapter_pages (chapter_id, page_index, file_path)
+             VALUES (1, 1, 'series/1/ch-1/001.png'), (1, 2, 'series/1/ch-1/002.png')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Dry-run ничего не удаляет.
+        let dry = check_media(&pool, &dir, false).await.expect("dry run");
+        assert_eq!(dry.missing, vec!["series/1/ch-1/002.png".to_string()]);
+        assert_eq!(
+            dry.orphans,
+            vec![("series/99/ch-99/old.png".to_string(), 11)]
+        );
+        assert_eq!(dry.orphan_bytes, 11);
+        assert_eq!(dry.pruned_files, 0);
+        assert!(orphan_dir.join("old.png").is_file());
+        assert!(covers.join("hero.png").is_file());
+        assert!(covers.join("hero.thumb.jpg").is_file());
+        assert!(covers.join(".hero.thumb.jpg.1.tmp").is_file());
+
+        // --prune удаляет только orphans и опустевшие подпапки, сохраняя корень, обложку, миниатюру и свежий .tmp.
+        let pruned = check_media(&pool, &dir, true).await.expect("prune run");
+        assert_eq!(pruned.pruned_files, 1);
+        assert_eq!(pruned.pruned_bytes, 11);
+        assert_eq!(pruned.pruned_dirs, 2);
+        assert!(dir.is_dir());
+        assert!(!orphan_dir.exists());
+        assert!(!dir.join("series/99").exists());
+        assert!(covers.join("hero.png").is_file());
+        assert!(covers.join("hero.thumb.jpg").is_file());
+        assert!(ch_dir.join("001.png").is_file());
+        assert!(covers.join(".hero.thumb.jpg.1.tmp").is_file());
+
         pool.close().await;
         let _ = fs::remove_dir_all(&dir);
     }
