@@ -931,7 +931,7 @@ fn redirect_err(msg: &str) -> Response {
     redirect_err_to("/admin", msg)
 }
 
-fn url_encode(msg: &str) -> String {
+pub(crate) fn url_encode(msg: &str) -> String {
     let mut encoded = String::with_capacity(msg.len() * 2);
     for b in msg.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {

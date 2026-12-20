@@ -126,6 +126,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/admin/chapters", post(routes::admin::upload_chapter))
         .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES));
 
+    let avatar_upload_routes = Router::new()
+        .route(
+            "/account/avatar",
+            post(routes::profile::upload_avatar_submit),
+        )
+        .layer(DefaultBodyLimit::max(6 * 1024 * 1024));
+
     let comments_routes = Router::new()
         .route(
             "/api/comments",
@@ -180,6 +187,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/register", post(routes::auth_routes::register_submit))
         .route("/logout", post(routes::auth_routes::logout_submit))
         .route("/account", get(routes::auth_routes::account_page))
+        .route(
+            "/account/profile",
+            post(routes::profile::update_profile_submit),
+        )
+        .route(
+            "/account/avatar/delete",
+            post(routes::profile::delete_avatar_submit),
+        )
+        .route("/u/{username}", get(routes::profile::profile_page))
+        .route("/feed", get(routes::profile::feed_page))
+        .route("/feed/read-all", post(routes::profile::mark_all_read))
+        .route("/feed/{id}/read", post(routes::profile::mark_one_read))
         .route(
             "/account/password",
             post(routes::auth_routes::change_password_submit),
@@ -251,6 +270,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/mod/log", get(routes::moderation::log_page))
         .merge(upload_routes)
+        .merge(avatar_upload_routes)
         .merge(comments_routes)
         .nest_service("/static/mrv", ServeDir::new(&cfg.mrv_dist_dir))
         .nest_service("/static", ServeDir::new("static"))

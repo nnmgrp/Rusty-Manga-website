@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}{{ display_name }} (@{{ username }}) — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Профиль · {{ display_name }}</div>
+    {% if is_own %}
+      <div class="topbar-actions">
+        <a href="/feed" class="btn-secondary" style="height:34px">Лента ответов</a>
+        <a href="/account" class="btn-primary" style="height:34px;flex:0 0 auto">Редактировать</a>
+      </div>
+    {% endif %}
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    <section class="profile-card">
+      <div class="profile-head">
+        <div class="profile-avatar">
+          {% if !avatar_url.is_empty() %}
+            <img src="{{ avatar_url }}" alt="{{ display_name }}" class="avatar-img">
+          {% else %}
+            <span>{{ initial }}</span>
+          {% endif %}
+        </div>
+        <div class="profile-info">
+          <div class="profile-name-row">
+            <h1 class="profile-name">{{ display_name }}</h1>
+            <span class="draft-badge">{{ role_label }}</span>
+          </div>
+          <div class="profile-handle">@{{ username }} · с {{ joined_date }}</div>
+          {% if !bio.is_empty() %}
+            <p class="profile-bio">{{ bio }}</p>
+          {% else %}
+            <p class="profile-bio muted">Описание пока не заполнено.</p>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <section class="admin-card" style="margin-top:20px">
+      <div class="profile-section-head">
+        <h2>История комментариев</h2>
+        <span class="chapter-meta">{{ total_comments }}</span>
+      </div>
+      {% if comments.is_empty() %}
+        <div class="empty-state" style="padding:28px 12px">
+          <div class="empty-title">Комментариев пока нет</div>
+          <div>Здесь появятся комментарии к главам и страницам.</div>
+        </div>
+      {% else %}
+        <div class="comment-history-list">
+          {% for c in comments %}
+            <article class="comment-history-item {% if c.hidden || c.deleted %}is-muted{% endif %}">
+              <div class="comment-history-meta">
+                <a href="/manga/{{ c.series_slug }}" class="comment-history-series">{{ c.series_title }}</a>
+                <span class="chapter-meta">·</span>
+                <a href="/read/{{ c.chapter_id }}" class="comment-history-chapter">{{ c.chapter_label }}</a>
+                {% if c.has_page %}
+                  <span class="draft-badge">стр. {{ c.page_num }}</span>
+                {% endif %}
+                {% if c.hidden %}
+                  <span class="draft-badge">скрыт</span>
+                {% endif %}
+                {% if c.deleted %}
+                  <span class="draft-badge">удалён</span>
+                {% endif %}
+                <span class="chapter-meta comment-history-time">{{ c.created_at }}</span>
+              </div>
+              <div class="comment-history-text">{{ c.text }}</div>
+            </article>
+          {% endfor %}
+        </div>
+
+        {% if total_pages > 1 %}
+          <nav class="pagination-row" aria-label="Страницы комментариев">
+            {% if page > 1 %}
+              <a href="/u/{{ username }}?page={{ page - 1 }}" class="btn-secondary" style="height:34px">← Назад</a>
+            {% endif %}
+            <span class="chapter-meta">Стр. {{ page }} из {{ total_pages }}</span>
+            {% if page < total_pages %}
+              <a href="/u/{{ username }}?page={{ page + 1 }}" class="btn-secondary" style="height:34px">Вперёд →</a>
+            {% endif %}
+          </nav>
+        {% endif %}
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -479,6 +479,19 @@ pub async fn create_comment(
             );
         }
     };
+    let parent_id = match body.get("parentId").or_else(|| body.get("parent_id")) {
+        None | Some(Value::Null) => None,
+        Some(v) => match parse_json_i64(Some(v)) {
+            Some(pid) if pid >= 1 => Some(pid),
+            _ => {
+                return api_err(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "Некорректный ID родительского комментария",
+                );
+            }
+        },
+    };
     let text = match normalize_comment_text(body.get("text").and_then(Value::as_str).unwrap_or(""))
     {
         Ok(t) => t,
@@ -511,12 +524,39 @@ pub async fn create_comment(
         }
     }
 
+    let mut parent_author_id: Option<i64> = None;
+    if let Some(pid) = parent_id {
+        let parent_row: Option<(i64, Option<i64>, bool)> =
+            sqlx::query_as("SELECT chapter_id, author_id, deleted FROM comments WHERE id = ?")
+                .bind(pid)
+                .fetch_optional(&state.pool)
+                .await
+                .ok()
+                .flatten();
+        let Some((p_chapter_id, p_author, p_deleted)) = parent_row else {
+            return api_err(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Родительский комментарий не найден",
+            );
+        };
+        if p_chapter_id != chapter_id || p_deleted {
+            return api_err(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "Нельзя ответить на этот комментарий",
+            );
+        }
+        parent_author_id = p_author;
+    }
+
     let inserted: Result<(i64, String, String), _> = sqlx::query_as(
-        "INSERT INTO comments (chapter_id, author_id, text, page)
-         VALUES (?, ?, ?, ?)
+        "INSERT INTO comments (chapter_id, parent_id, author_id, text, page)
+         VALUES (?, ?, ?, ?, ?)
          RETURNING id, created_at, updated_at",
     )
     .bind(chapter_id)
+    .bind(parent_id)
     .bind(user.id)
     .bind(&text)
     .bind(page)
@@ -533,6 +573,23 @@ pub async fn create_comment(
             );
         }
     };
+
+    if let Some(recipient_id) = parent_author_id {
+        if recipient_id != user.id {
+            let preview: String = text.chars().take(140).collect();
+            let target_url = format!("/read/{chapter_id}");
+            let _ = sqlx::query(
+                "INSERT INTO notifications (user_id, kind, actor_id, target_url, preview)
+                 VALUES (?, 'comment_reply', ?, ?, ?)",
+            )
+            .bind(recipient_id)
+            .bind(user.id)
+            .bind(&target_url)
+            .bind(&preview)
+            .execute(&state.pool)
+            .await;
+        }
+    }
 
     let comment = ApiComment {
         id: id.to_string(),
@@ -967,11 +1024,14 @@ mod tests {
         AuthUser {
             id,
             username: username.to_string(),
+            display_name: String::new(),
+            bio: String::new(),
             role: role.to_string(),
             avatar_url: String::new(),
             muted_until: None,
             banned_at: None,
             csrf_token: "test-csrf".to_string(),
+            unread_notifications: 0,
         }
     }
 
@@ -1400,18 +1460,21 @@ mod tests {
             .await
             .expect("apply 0002");
 
-        let page: Option<i64> = sqlx::query_scalar("SELECT page FROM comments WHERE text = 'старый'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let page: Option<i64> =
+            sqlx::query_scalar("SELECT page FROM comments WHERE text = 'старый'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(page, None);
-        let rejected = sqlx::query("INSERT INTO comments (chapter_id, text, page) VALUES (1, 'ноль', 0)")
-            .execute(&pool)
-            .await;
+        let rejected =
+            sqlx::query("INSERT INTO comments (chapter_id, text, page) VALUES (1, 'ноль', 0)")
+                .execute(&pool)
+                .await;
         assert!(rejected.is_err());
-        let accepted = sqlx::query("INSERT INTO comments (chapter_id, text, page) VALUES (1, 'первая', 1)")
-            .execute(&pool)
-            .await;
+        let accepted =
+            sqlx::query("INSERT INTO comments (chapter_id, text, page) VALUES (1, 'первая', 1)")
+                .execute(&pool)
+                .await;
         assert!(accepted.is_ok());
         let indexes: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master

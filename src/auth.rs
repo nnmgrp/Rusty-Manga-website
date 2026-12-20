@@ -180,12 +180,15 @@ impl RateLimiterState {
 pub struct AuthUser {
     pub id: i64,
     pub username: String,
+    pub display_name: String,
+    pub bio: String,
     pub role: String,
-    #[allow(dead_code)]
     pub avatar_url: String,
     pub muted_until: Option<String>,
     pub banned_at: Option<String>,
     pub csrf_token: String,
+    #[sqlx(default)]
+    pub unread_notifications: i64,
 }
 
 impl AuthUser {
@@ -204,6 +207,15 @@ impl AuthUser {
             _ => "",
         }
     }
+
+    pub fn label_name(&self) -> &str {
+        let trimmed = self.display_name.trim();
+        if trimmed.is_empty() {
+            &self.username
+        } else {
+            trimmed
+        }
+    }
 }
 
 /// Общий контекст навигации для всех шаблонов, наследующих `base.html`.
@@ -212,10 +224,13 @@ pub struct NavContext {
     pub active: &'static str,
     pub is_logged_in: bool,
     pub username: String,
+    pub display_name: String,
+    pub avatar_url: String,
     pub role_label: &'static str,
     pub is_admin: bool,
     pub is_moderator: bool,
     pub csrf_token: String,
+    pub unread_notifications: i64,
 }
 
 impl NavContext {
@@ -225,19 +240,25 @@ impl NavContext {
                 active,
                 is_logged_in: true,
                 username: u.username.clone(),
+                display_name: u.label_name().to_string(),
+                avatar_url: u.avatar_url.clone(),
                 role_label: u.role_label(),
                 is_admin: u.is_admin(),
                 is_moderator: u.can_moderate(),
                 csrf_token: u.csrf_token.clone(),
+                unread_notifications: u.unread_notifications,
             },
             None => Self {
                 active,
                 is_logged_in: false,
                 username: String::new(),
+                display_name: String::new(),
+                avatar_url: String::new(),
                 role_label: "",
                 is_admin: false,
                 is_moderator: false,
                 csrf_token: String::new(),
+                unread_notifications: 0,
             },
         }
     }
@@ -258,7 +279,8 @@ impl FromRequestParts<AppState> for OptionalUser {
         };
         let token_hash = hash_token(&raw_token);
         let row = sqlx::query_as::<_, AuthUser>(
-            "SELECT u.id, u.username, u.role, u.avatar_url, u.muted_until, u.banned_at, s.csrf_token
+            "SELECT u.id, u.username, u.display_name, u.bio, u.role, u.avatar_url, u.muted_until, u.banned_at, s.csrf_token,
+                    (SELECT COUNT(*) FROM notifications n WHERE n.user_id = u.id AND n.read_at IS NULL) AS unread_notifications
              FROM sessions s
              JOIN users u ON u.id = s.user_id
              WHERE s.token_hash = ?

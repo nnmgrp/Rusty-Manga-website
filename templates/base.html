@@ -56,6 +56,16 @@
           <span class="nav-label">История</span>
           <span class="nav-tooltip" role="tooltip">История</span>
         </a>
+        {% if nav.is_logged_in %}
+        <a href="/feed" class="nav-item {% if nav.active == "feed" %}active{% endif %}">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="nav-label">Ответы</span>
+          {% if nav.unread_notifications > 0 %}
+            <span class="nav-badge">{{ nav.unread_notifications }}</span>
+          {% endif %}
+          <span class="nav-tooltip" role="tooltip">Ответы</span>
+        </a>
+        {% endif %}
         {% if nav.is_moderator %}
         <a href="/mod/reports" class="nav-item {% if nav.active.starts_with("mod") %}active{% endif %}">
           <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
@@ -86,16 +96,23 @@
         </div>
         {% if nav.is_logged_in %}
           <div class="sb-user">
-            <a href="/account" class="sb-user-link" title="Аккаунт и безопасность">
+            <a href="/u/{{ nav.username }}" class="sb-user-link" title="Мой профиль">
               <span class="sb-user-avatar" aria-hidden="true">
-                <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                {% if !nav.avatar_url.is_empty() %}
+                  <img src="{{ nav.avatar_url }}" alt="" class="avatar-img">
+                {% else %}
+                  <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                {% endif %}
               </span>
               <span class="sb-user-info">
-                <span class="sb-user-name">{{ nav.username }}</span>
+                <span class="sb-user-name">{{ nav.display_name }}</span>
                 {% if !nav.role_label.is_empty() %}
                   <span class="sb-user-role">{{ nav.role_label }}</span>
                 {% endif %}
               </span>
+            </a>
+            <a href="/account" class="sb-logout-btn" title="Настройки и безопасность" aria-label="Настройки и безопасность">
+              <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </a>
             <form method="post" action="/logout" class="sb-logout-form">
               <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
@@ -130,8 +147,11 @@
         <svg class="ic" viewBox="0 0 24 24"><path d="M4 4h4v16H4z"/><path d="M10 4h4v16h-4z"/><path d="m16.5 5 3.5 14"/></svg>
         <span>Библиотека</span>
       </a>
-      <button type="button" id="mobile-menu-btn" class="mob-btn {% if nav.active == "history" || nav.active == "account" || nav.active.starts_with("mod") || nav.active == "admin" || nav.active == "auth" %}active{% endif %}" aria-expanded="false" aria-controls="mobile-menu-sheet">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+      <button type="button" id="mobile-menu-btn" class="mob-btn {% if nav.active == "history" || nav.active == "account" || nav.active == "feed" || nav.active == "profile" || nav.active.starts_with("mod") || nav.active == "admin" || nav.active == "auth" %}active{% endif %}" aria-expanded="false" aria-controls="mobile-menu-sheet">
+        <span class="mob-ic-wrap">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+          {% if nav.unread_notifications > 0 %}<span class="mob-dot" aria-hidden="true"></span>{% endif %}
+        </span>
         <span>Меню</span>
       </button>
     </nav>
@@ -145,21 +165,25 @@
 
         <div class="mobile-menu-account">
           {% if nav.is_logged_in %}
-            <div class="mobile-menu-user">
+            <a href="/u/{{ nav.username }}" class="mobile-menu-user">
               <span class="sb-user-avatar" aria-hidden="true">
-                <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                {% if !nav.avatar_url.is_empty() %}
+                  <img src="{{ nav.avatar_url }}" alt="" class="avatar-img">
+                {% else %}
+                  <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
+                {% endif %}
               </span>
               <span class="sb-user-info">
-                <span class="sb-user-name">{{ nav.username }}</span>
+                <span class="sb-user-name">{{ nav.display_name }}</span>
                 {% if !nav.role_label.is_empty() %}
                   <span class="sb-user-role">{{ nav.role_label }}</span>
                 {% endif %}
               </span>
-            </div>
+            </a>
             <div class="mobile-menu-account-actions">
               <a href="/account" class="mobile-menu-link {% if nav.active == "account" %}active{% endif %}">
                 <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><circle cx="12" cy="11" r="2"/></svg>
-                <span>Безопасность и аккаунт</span>
+                <span>Профиль и безопасность</span>
               </a>
               <form method="post" action="/logout" class="mobile-menu-logout-form">
                 <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
@@ -182,6 +206,15 @@
             <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
             <span>История</span>
           </a>
+          {% if nav.is_logged_in %}
+          <a href="/feed" class="mobile-menu-link {% if nav.active == "feed" %}active{% endif %}">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Ответы</span>
+            {% if nav.unread_notifications > 0 %}
+              <span class="nav-badge">{{ nav.unread_notifications }}</span>
+            {% endif %}
+          </a>
+          {% endif %}
           {% if nav.is_moderator %}
           <a href="/mod/reports" class="mobile-menu-link {% if nav.active.starts_with("mod") %}active{% endif %}">
             <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 4.5-3 8.2-7 9-4-.8-7-4.5-7-9V7z"/><path d="m9 12 2 2 4-4"/></svg>

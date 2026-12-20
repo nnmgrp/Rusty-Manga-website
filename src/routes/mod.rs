@@ -3,6 +3,7 @@ pub mod auth_routes;
 pub mod comments;
 pub mod moderation;
 pub mod pages;
+pub mod profile;
 pub mod reader_api;
 pub mod user_api;
 

@@ -360,6 +360,8 @@ pub async fn logout_submit(
 pub struct AccountQuery {
     #[serde(default)]
     pub ok: String,
+    #[serde(default)]
+    pub err: String,
 }
 
 #[derive(Template)]
@@ -367,6 +369,10 @@ pub struct AccountQuery {
 struct AccountTemplate {
     nav: NavContext,
     username: String,
+    display_name: String,
+    bio: String,
+    avatar_url: String,
+    initial: String,
     role_label: &'static str,
     active_sessions: i64,
     notice_ok: String,
@@ -389,11 +395,21 @@ async fn render_account(
     notice_err: &str,
 ) -> Response {
     let active_sessions = count_active_user_sessions(&state.pool, user.id).await;
+    let initial = user
+        .label_name()
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".to_string());
     (
         status,
         HtmlTemplate(AccountTemplate {
             nav: NavContext::new("account", Some(user)),
             username: user.username.clone(),
+            display_name: user.display_name.clone(),
+            bio: user.bio.clone(),
+            avatar_url: user.avatar_url.clone(),
+            initial,
             role_label: account_role_label(&user.role),
             active_sessions,
             notice_ok: notice_ok.to_string(),
@@ -411,12 +427,14 @@ pub async fn account_page(
     let Some(user) = user else {
         return Redirect::to("/login?next=/account").into_response();
     };
-    let notice_ok = if q.ok == "password" {
-        "Пароль изменён. Все остальные сессии завершены."
-    } else {
-        ""
+    let notice_ok = match q.ok.as_str() {
+        "password" => "Пароль изменён. Все остальные сессии завершены.",
+        "profile" => "Профиль обновлён.",
+        "avatar" => "Аватар обновлён.",
+        "avatar_deleted" => "Аватар удалён.",
+        _ => "",
     };
-    render_account(&state, &user, StatusCode::OK, notice_ok, "").await
+    render_account(&state, &user, StatusCode::OK, notice_ok, q.err.trim()).await
 }
 
 #[derive(Deserialize)]
@@ -892,11 +910,14 @@ mod tests {
         let user = AuthUser {
             id: 1,
             username: "reader".to_string(),
+            display_name: String::new(),
+            bio: String::new(),
             role: "user".to_string(),
             avatar_url: String::new(),
             muted_until: None,
             banned_at: None,
             csrf_token: csrf.clone(),
+            unread_notifications: 0,
         };
 
         // Без CSRF -> 403.
@@ -997,11 +1018,14 @@ mod tests {
         let user = AuthUser {
             id: 1,
             username: "reader".to_string(),
+            display_name: String::new(),
+            bio: String::new(),
             role: "user".to_string(),
             avatar_url: String::new(),
             muted_until: None,
             banned_at: None,
             csrf_token: csrf.clone(),
+            unread_notifications: 0,
         };
 
         let no_csrf = logout_all_submit(

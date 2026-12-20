@@ -10,6 +10,10 @@ use sqlx::SqlitePool;
 use zip::ZipArchive;
 
 pub const WEBP_LOSSY_QUALITY: u8 = 90;
+pub const AVATAR_SIZE: u32 = 256;
+pub const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+const MAX_AVATAR_DECODE_DIM: u32 = 8_192;
+const MAX_AVATAR_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_WEBP_DIM: u32 = 16_383;
 const MAX_PAGE_DECODE_DIM: u32 = 16_384;
 const MAX_PAGE_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
@@ -124,7 +128,16 @@ pub fn encode_page_to_webp(
     };
 
     let (out_w, out_h) = (prepared.width(), prepared.height());
-    let mut out = Vec::with_capacity((bytes.len() / 2).max(4096));
+    let out = encode_image_to_lossy_webp(&prepared, (bytes.len() / 2).max(4096))?;
+    Ok((out, out_w, out_h))
+}
+
+fn encode_image_to_lossy_webp(
+    prepared: &image::DynamicImage,
+    capacity_hint: usize,
+) -> Result<Vec<u8>, String> {
+    let (out_w, out_h) = (prepared.width(), prepared.height());
+    let mut out = Vec::with_capacity(capacity_hint);
     let mut params = EncoderParams::default();
     params.use_lossy = true;
     params.lossy_quality = WEBP_LOSSY_QUALITY;
@@ -145,7 +158,79 @@ pub fn encode_page_to_webp(
     if out.len() < 12 || &out[0..4] != b"RIFF" || &out[8..12] != b"WEBP" {
         return Err("Кодировщик вернул некорректный WebP".to_string());
     }
-    Ok((out, out_w, out_h))
+    Ok(out)
+}
+
+/// Декодирует аватар, обрезает по центру в квадрат, масштабирует до 256×256 и кодирует в lossy WebP.
+pub fn encode_avatar_to_webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.is_empty() {
+        return Err("Файл аватара пуст".to_string());
+    }
+    if bytes.len() > MAX_AVATAR_BYTES {
+        return Err("Аватар слишком большой (максимум 5 МБ)".to_string());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_AVATAR_DECODE_DIM);
+    limits.max_image_height = Some(MAX_AVATAR_DECODE_DIM);
+    limits.max_alloc = Some(MAX_AVATAR_DECODE_ALLOC_BYTES);
+
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Не удалось определить формат изображения: {e}"))?;
+    if reader.format().is_none() {
+        return Err("Неподдерживаемый или повреждённый формат изображения".to_string());
+    }
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .map_err(|e| format!("Не удалось декодировать изображение: {e}"))?;
+    let (w, h) = (decoded.width(), decoded.height());
+    if w == 0 || h == 0 {
+        return Err("Изображение имеет нулевые размеры".to_string());
+    }
+    let side = w.min(h);
+    let x = (w - side) / 2;
+    let y = (h - side) / 2;
+    let cropped = decoded.crop_imm(x, y, side, side);
+    let prepared = if side != AVATAR_SIZE {
+        cropped.resize_exact(AVATAR_SIZE, AVATAR_SIZE, FilterType::Lanczos3)
+    } else {
+        cropped
+    };
+    encode_image_to_lossy_webp(&prepared, 16 * 1024)
+}
+
+/// Атомарно сохраняет аватар пользователя в `media_dir/avatars/u-{user_id}.webp` и возвращает URL с cache-busting `?v=`.
+pub fn save_user_avatar(media_dir: &Path, user_id: i64, bytes: &[u8]) -> Result<String, String> {
+    let webp = encode_avatar_to_webp(bytes)?;
+    let dir = media_dir.join("avatars");
+    fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку avatars: {e}"))?;
+    let target = dir.join(format!("u-{user_id}.webp"));
+    let tmp = dir.join(format!("u-{user_id}.webp.tmp"));
+    fs::write(&tmp, &webp).map_err(|e| format!("Не удалось записать файл аватара: {e}"))?;
+    if let Err(err) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Не удалось сохранить файл аватара: {err}"));
+    }
+    let ver = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(format!("/media/avatars/u-{user_id}.webp?v={ver}"))
+}
+
+/// Безопасно удаляет локальный файл аватара пользователя внутри `media_dir/avatars/`.
+pub fn delete_user_avatar_file(media_dir: &Path, avatar_url: &str) {
+    let Some(local) = avatar_url.trim().strip_prefix("/media/") else {
+        return;
+    };
+    let clean = local.split('?').next().unwrap_or(local);
+    if !clean.starts_with("avatars/") {
+        return;
+    }
+    if let Some(rel) = crate::thumbs::safe_media_rel(clean) {
+        let _ = fs::remove_file(media_dir.join(rel));
+    }
 }
 
 pub struct RawUploadFile {
@@ -644,5 +729,29 @@ mod tests {
             .decode()
             .expect("decode produced webp");
         assert_eq!((decoded.width(), decoded.height()), (600, 900));
+    }
+
+    #[test]
+    fn encode_avatar_to_webp_crops_square_256() {
+        let mut img = RgbImage::new(640, 360);
+        for (x, y, p) in img.enumerate_pixels_mut() {
+            *p = image::Rgb([(x % 256) as u8, (y % 256) as u8, 128]);
+        }
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .expect("encode test avatar png");
+
+        let webp = encode_avatar_to_webp(&png_bytes).expect("encode avatar webp");
+        assert_eq!(&webp[0..4], b"RIFF");
+        assert_eq!(&webp[8..12], b"WEBP");
+        let decoded = ImageReader::new(Cursor::new(&webp))
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .expect("decode avatar webp");
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (AVATAR_SIZE, AVATAR_SIZE)
+        );
     }
 }

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Лента ответов — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">Лента ответов{% if unread_count > 0 %} · {{ unread_count }}{% endif %}</div>
+    {% if unread_count > 0 %}
+      <div class="topbar-actions">
+        <form method="post" action="/feed/read-all">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <button type="submit" class="btn-secondary" style="height:34px">Прочитать все</button>
+        </form>
+      </div>
+    {% endif %}
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if items.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Ответов пока нет</div>
+        <div>Когда кто-то ответит на ваш комментарий, уведомление появится здесь.</div>
+      </div>
+    {% else %}
+      <div class="notif-list">
+        {% for item in items %}
+          <article class="notif-row {% if item.is_unread %}notif-unread{% endif %}">
+            <div class="notif-avatar">
+              {% if !item.actor_avatar_url.is_empty() %}
+                <img src="{{ item.actor_avatar_url }}" alt="{{ item.actor_name }}" class="avatar-img">
+              {% else %}
+                <span>{{ item.actor_initial }}</span>
+              {% endif %}
+            </div>
+            <div class="notif-body">
+              <div class="notif-head">
+                {% if !item.actor_username.is_empty() %}
+                  <a href="/u/{{ item.actor_username }}" class="notif-actor">{{ item.actor_name }}</a>
+                {% else %}
+                  <span class="notif-actor">{{ item.actor_name }}</span>
+                {% endif %}
+                <span class="chapter-meta">{{ item.kind_label }}</span>
+                <span class="chapter-meta notif-time">{{ item.created_at }}</span>
+              </div>
+              {% if !item.preview.is_empty() %}
+                <div class="notif-preview">{{ item.preview }}</div>
+              {% endif %}
+              <div class="notif-actions">
+                <form method="post" action="/feed/{{ item.id }}/read">
+                  <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                  <input type="hidden" name="next" value="{{ item.target_url }}">
+                  <button type="submit" class="text-btn" style="color:var(--accent-strong);padding-left:0">Открыть</button>
+                </form>
+                {% if item.is_unread %}
+                  <form method="post" action="/feed/{{ item.id }}/read">
+                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                    <button type="submit" class="text-btn">Отметить прочитанным</button>
+                  </form>
+                {% endif %}
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

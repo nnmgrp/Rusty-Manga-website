@@ -256,7 +256,8 @@ pub async fn check_media(
     }
     for raw in avatars {
         if let Some(local) = raw.trim().strip_prefix("/media/") {
-            match thumbs::safe_media_rel(local) {
+            let clean = local.split('?').next().unwrap_or(local);
+            match thumbs::safe_media_rel(clean) {
                 Some(rel) => {
                     allowed.insert(rel.clone());
                     required.insert(rel);

@@ -1,52 +1,102 @@
 {% extends "base.html" %}
-{% block title %}Безопасность аккаунта — Читалка{% endblock %}
+{% block title %}Аккаунт и профиль — Читалка{% endblock %}
 {% block content %}
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="topbar-title">Безопасность аккаунта</div>
+    <div class="topbar-title">Аккаунт и профиль</div>
+    <div class="topbar-actions">
+      <a href="/u/{{ username }}" class="btn-secondary" style="height:34px">Мой профиль</a>
+    </div>
   </div>
 </header>
 
 <div class="page-container">
   <div class="page-body">
-    <div class="auth-card">
-      <div class="account-meta">
-        <div><strong>Пользователь:</strong> {{ username }}</div>
-        <div><strong>Роль:</strong> {{ role_label }}</div>
-        <div><strong>Активных сессий:</strong> {{ active_sessions }}</div>
-      </div>
+    {% if !notice_ok.is_empty() %}
+      <div class="notice ok">{{ notice_ok }}</div>
+    {% endif %}
+    {% if !notice_err.is_empty() %}
+      <div class="notice err">{{ notice_err }}</div>
+    {% endif %}
 
-      {% if !notice_ok.is_empty() %}
-        <div class="notice ok">{{ notice_ok }}</div>
-      {% endif %}
-      {% if !notice_err.is_empty() %}
-        <div class="notice err">{{ notice_err }}</div>
-      {% endif %}
+    <div class="admin-grid">
+      <section class="admin-card">
+        <h2>Профиль и аватар</h2>
+        <div class="account-avatar-row">
+          <div class="profile-avatar">
+            {% if !avatar_url.is_empty() %}
+              <img src="{{ avatar_url }}" alt="{{ username }}" class="avatar-img">
+            {% else %}
+              <span>{{ initial }}</span>
+            {% endif %}
+          </div>
+          <div class="account-avatar-controls">
+            <form method="post" action="/account/avatar" enctype="multipart/form-data" class="admin-form">
+              <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <label class="field">
+                <span>Загрузить аватар (до 5 МБ, WebP 256×256)</span>
+                <input type="file" name="avatar" accept=".jpg,.jpeg,.png,.webp,.gif" required>
+              </label>
+              <div class="account-avatar-btns">
+                <button type="submit" class="btn-secondary" style="height:34px">Обновить аватар</button>
+              </div>
+            </form>
+            {% if !avatar_url.is_empty() %}
+              <form method="post" action="/account/avatar/delete" style="margin-top:6px">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <button type="submit" class="text-btn danger" style="padding-left:0">Удалить аватар</button>
+              </form>
+            {% endif %}
+          </div>
+        </div>
 
-      <form method="post" action="/account/password" class="admin-form">
-        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-        <label class="field">
-          <span>Текущий пароль</span>
-          <input type="password" name="current_password" required autocomplete="current-password">
-        </label>
-        <label class="field">
-          <span>Новый пароль</span>
-          <input type="password" name="new_password" required minlength="6" autocomplete="new-password" placeholder="не короче 6 символов">
-        </label>
-        <label class="field">
-          <span>Подтвердите новый пароль</span>
-          <input type="password" name="confirm_password" required minlength="6" autocomplete="new-password">
-        </label>
-        <button type="submit" class="btn-primary">Сменить пароль</button>
-      </form>
-
-      <div class="account-danger">
-        <p class="auth-hint" style="text-align:left;margin:0 0 10px">Завершить все открытые сессии на других браузерах и устройствах.</p>
-        <form method="post" action="/account/logout-all" onsubmit="return confirm('Выйти из аккаунта на всех устройствах?')">
+        <form method="post" action="/account/profile" class="admin-form" style="margin-top:16px">
           <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-          <button type="submit" class="btn-secondary" style="width:100%">Выйти на всех устройствах</button>
+          <label class="field">
+            <span>Отображаемое имя (необязательно, до 64 символов)</span>
+            <input type="text" name="display_name" maxlength="64" value="{{ display_name }}" placeholder="{{ username }}">
+          </label>
+          <label class="field">
+            <span>О себе (до 500 символов)</span>
+            <textarea name="bio" rows="4" maxlength="500" placeholder="Пара слов о себе…">{{ bio }}</textarea>
+          </label>
+          <button type="submit" class="btn-primary">Сохранить профиль</button>
         </form>
-      </div>
+      </section>
+
+      <section class="admin-card">
+        <h2>Безопасность</h2>
+        <div class="account-meta">
+          <div><strong>Пользователь:</strong> @{{ username }}</div>
+          <div><strong>Роль:</strong> {{ role_label }}</div>
+          <div><strong>Активных сессий:</strong> {{ active_sessions }}</div>
+        </div>
+
+        <form method="post" action="/account/password" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <label class="field">
+            <span>Текущий пароль</span>
+            <input type="password" name="current_password" required autocomplete="current-password">
+          </label>
+          <label class="field">
+            <span>Новый пароль</span>
+            <input type="password" name="new_password" required minlength="6" autocomplete="new-password" placeholder="не короче 6 символов">
+          </label>
+          <label class="field">
+            <span>Подтвердите новый пароль</span>
+            <input type="password" name="confirm_password" required minlength="6" autocomplete="new-password">
+          </label>
+          <button type="submit" class="btn-primary">Сменить пароль</button>
+        </form>
+
+        <div class="account-danger">
+          <p class="auth-hint" style="text-align:left;margin:0 0 10px">Завершить все открытые сессии на других браузерах и устройствах.</p>
+          <form method="post" action="/account/logout-all" onsubmit="return confirm('Выйти из аккаунта на всех устройствах?')">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <button type="submit" class="btn-secondary" style="width:100%">Выйти на всех устройствах</button>
+          </form>
+        </div>
+      </section>
     </div>
   </div>
 </div>
