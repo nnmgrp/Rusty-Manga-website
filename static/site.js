@@ -2076,4 +2076,277 @@
       }
     });
   }
+
+  /* Public catalog: grid/list switcher (localStorage) + lazy expandable chapters */
+  var catalogRoot = document.getElementById("catalog-root");
+  if (catalogRoot) {
+    var CAT_VIEW_KEY = "manga_site_catalog_view";
+    var CAT_CH_PER_PAGE = 10;
+    var catViewInput = document.getElementById("catalog-view-input");
+    var catCollapseAllBtn = document.getElementById("cat-collapse-all-btn");
+    var catCache = Object.create(null); // slug -> { loading, error, chapters }
+    var catUi = Object.create(null);    // slug -> { search, sort, page }
+
+    function escHtml(s) {
+      return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function setCatalogView(view, persist) {
+      var v = view === "list" ? "list" : "grid";
+      catalogRoot.setAttribute("data-catalog-view", v);
+      if (catViewInput) catViewInput.value = v;
+      if (persist) {
+        try { localStorage.setItem(CAT_VIEW_KEY, v); } catch (e) {}
+      }
+      document.querySelectorAll("[data-catalog-view-btn]").forEach(function (btn) {
+        var active = btn.getAttribute("data-catalog-view-btn") === v;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    function syncCollapseAllBtn() {
+      if (!catCollapseAllBtn) return;
+      var anyOpen = !!catalogRoot.querySelector(".cat-item.is-open");
+      catCollapseAllBtn.hidden = !anyOpen;
+    }
+
+    function getCatUi(slug) {
+      if (!catUi[slug]) {
+        catUi[slug] = { search: "", sort: "desc", page: 1 };
+      }
+      return catUi[slug];
+    }
+
+    function buildPageWindow(cur, total) {
+      var out = [];
+      var lastEllipsis = false;
+      for (var i = 1; i <= total; i++) {
+        if (i === 1 || i === total || Math.abs(i - cur) <= 1) {
+          out.push(i);
+          lastEllipsis = false;
+        } else if (!lastEllipsis) {
+          out.push(0);
+          lastEllipsis = true;
+        }
+      }
+      return out;
+    }
+
+    function renderChapterPanel(slug, panel) {
+      var entry = catCache[slug];
+      if (!entry || entry.loading) {
+        panel.innerHTML = '<div class="cat-ch-status">Загрузка глав…</div>';
+        return;
+      }
+      if (entry.error) {
+        panel.innerHTML = '<div class="cat-ch-status">' + escHtml(entry.error) + '</div>';
+        return;
+      }
+      var all = entry.chapters || [];
+      if (all.length === 0) {
+        panel.innerHTML = '<div class="cat-ch-status">Опубликованных глав пока нет.</div>';
+        return;
+      }
+
+      var ui = getCatUi(slug);
+      var q = ui.search.trim().toLowerCase();
+      var list = all.filter(function (c) {
+        if (!q) return true;
+        return ((c.label || "") + " " + (c.title || "")).toLowerCase().indexOf(q) !== -1;
+      });
+      list.sort(function (a, b) {
+        var diff = (Number(a.number) || 0) - (Number(b.number) || 0);
+        if (Math.abs(diff) < 1e-6) diff = (a.id || 0) - (b.id || 0);
+        return ui.sort === "desc" ? -diff : diff;
+      });
+
+      var total = list.length;
+      var totalPages = Math.max(1, Math.ceil(total / CAT_CH_PER_PAGE));
+      if (ui.page > totalPages) ui.page = totalPages;
+      if (ui.page < 1) ui.page = 1;
+      var start = (ui.page - 1) * CAT_CH_PER_PAGE;
+      var slice = list.slice(start, start + CAT_CH_PER_PAGE);
+
+      var toolbarHtml = "";
+      if (all.length >= 5) {
+        toolbarHtml =
+          '<div class="cat-ch-toolbar">' +
+            '<input type="search" class="cat-ch-search" data-cat-ch-search="' + escHtml(slug) + '" value="' + escHtml(ui.search) + '" placeholder="Фильтр глав…" aria-label="Фильтр глав">' +
+            '<button type="button" class="cat-ch-sort-btn" data-cat-ch-sort="' + escHtml(slug) + '">' + (ui.sort === "desc" ? "Новые ↓" : "Старые ↑") + "</button>" +
+          "</div>";
+      }
+
+      var rowsHtml = slice.length === 0
+        ? '<div class="cat-ch-status">Главы не найдены.</div>'
+        : '<div class="cat-ch-scroll">' + slice.map(function (c) {
+            var badge = "";
+            if (c.isRead) {
+              badge = '<span class="cat-chip cat-chip--lib is-completed">Прочитано</span>';
+            } else if (c.readPage > 0 && c.pageCount > 0) {
+              badge = '<span class="cat-chip">стр. ' + escHtml(c.readPage) + "/" + escHtml(c.pageCount) + "</span>";
+            }
+            var titlePart = c.title ? '<span class="cat-ch-title">' + escHtml(c.title) + "</span>" : "";
+            var pagesPart = c.pageCount > 0 ? "<span>" + escHtml(c.pageCount) + " стр.</span>" : "";
+            var datePart = c.date ? "<span>" + escHtml(c.date) + "</span>" : "";
+            return (
+              '<a class="cat-ch-row" href="/read/' + encodeURIComponent(c.id) + '">' +
+                '<div class="cat-ch-main">' +
+                  '<span class="cat-ch-dot' + (c.isRead ? " is-read" : "") + '"></span>' +
+                  '<span class="cat-ch-label">' + escHtml(c.label) + "</span>" +
+                  titlePart +
+                  badge +
+                "</div>" +
+                '<div class="cat-ch-meta">' + pagesPart + datePart + "</div>" +
+              "</a>"
+            );
+          }).join("") + "</div>";
+
+      var pagerHtml = "";
+      if (total > CAT_CH_PER_PAGE) {
+        var win = buildPageWindow(ui.page, totalPages);
+        pagerHtml =
+          '<div class="cat-ch-pager">' +
+            "<span>" + (start + 1) + "–" + Math.min(start + CAT_CH_PER_PAGE, total) + " из " + total + "</span>" +
+            '<div class="cat-ch-pager-btns">' +
+              '<button type="button" class="cat-ch-pg-btn" data-cat-ch-pg="' + (ui.page - 1) + '" data-cat-slug="' + escHtml(slug) + '"' + (ui.page === 1 ? " disabled" : "") + ">‹</button>" +
+              win.map(function (p) {
+                if (p === 0) return '<span class="cat-page-ellipsis">…</span>';
+                return '<button type="button" class="cat-ch-pg-btn' + (p === ui.page ? " active" : "") + '" data-cat-ch-pg="' + p + '" data-cat-slug="' + escHtml(slug) + '">' + p + "</button>";
+              }).join("") +
+              '<button type="button" class="cat-ch-pg-btn" data-cat-ch-pg="' + (ui.page + 1) + '" data-cat-slug="' + escHtml(slug) + '"' + (ui.page === totalPages ? " disabled" : "") + ">›</button>" +
+            "</div>" +
+          "</div>";
+      }
+
+      var activeSearch = panel.querySelector("[data-cat-ch-search]");
+      var hadFocus = activeSearch && document.activeElement === activeSearch;
+      var caretPos = hadFocus ? activeSearch.selectionStart : null;
+      panel.innerHTML = toolbarHtml + rowsHtml + pagerHtml;
+      if (hadFocus) {
+        var nextInput = panel.querySelector("[data-cat-ch-search]");
+        if (nextInput) {
+          nextInput.focus();
+          if (caretPos != null && nextInput.setSelectionRange) {
+            try { nextInput.setSelectionRange(caretPos, caretPos); } catch (e) {}
+          }
+        }
+      }
+    }
+
+    function loadAndRenderChapters(slug, panel) {
+      if (catCache[slug] && !catCache[slug].error) {
+        renderChapterPanel(slug, panel);
+        return;
+      }
+      catCache[slug] = { loading: true, error: "", chapters: [] };
+      renderChapterPanel(slug, panel);
+      fetch("/api/catalog/" + encodeURIComponent(slug) + "/chapters", {
+        credentials: "same-origin",
+        headers: { "Accept": "application/json" }
+      })
+        .then(function (res) {
+          return res.json().then(function (data) {
+            return { ok: res.ok, data: data };
+          });
+        })
+        .then(function (result) {
+          if (!result.ok || !result.data || !Array.isArray(result.data.chapters)) {
+            catCache[slug] = {
+              loading: false,
+              error: (result.data && result.data.error) || "Не удалось загрузить главы.",
+              chapters: []
+            };
+          } else {
+            catCache[slug] = { loading: false, error: "", chapters: result.data.chapters };
+          }
+          renderChapterPanel(slug, panel);
+        })
+        .catch(function () {
+          catCache[slug] = { loading: false, error: "Ошибка сети при загрузке глав.", chapters: [] };
+          renderChapterPanel(slug, panel);
+        });
+    }
+
+    document.querySelectorAll("[data-catalog-view-btn]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        setCatalogView(btn.getAttribute("data-catalog-view-btn") || "grid", true);
+      });
+    });
+
+    if (catCollapseAllBtn) {
+      catCollapseAllBtn.addEventListener("click", function () {
+        catalogRoot.querySelectorAll(".cat-item.is-open").forEach(function (art) {
+          art.classList.remove("is-open");
+          var panel = art.querySelector("[data-cat-panel]");
+          if (panel) panel.hidden = true;
+          art.querySelectorAll("[data-cat-expand]").forEach(function (b) {
+            b.setAttribute("aria-expanded", "false");
+          });
+        });
+        syncCollapseAllBtn();
+      });
+    }
+
+    catalogRoot.addEventListener("click", function (ev) {
+      var expandBtn = ev.target.closest("[data-cat-expand]");
+      if (expandBtn) {
+        var slug = expandBtn.getAttribute("data-cat-expand");
+        var art = expandBtn.closest(".cat-item");
+        if (!slug || !art) return;
+        var panel = art.querySelector("[data-cat-panel]");
+        if (!panel) return;
+        var willOpen = !art.classList.contains("is-open");
+        art.classList.toggle("is-open", willOpen);
+        panel.hidden = !willOpen;
+        art.querySelectorAll("[data-cat-expand]").forEach(function (b) {
+          b.setAttribute("aria-expanded", willOpen ? "true" : "false");
+        });
+        if (willOpen) {
+          loadAndRenderChapters(slug, panel);
+        }
+        syncCollapseAllBtn();
+        return;
+      }
+
+      var sortBtn = ev.target.closest("[data-cat-ch-sort]");
+      if (sortBtn) {
+        var sSlug = sortBtn.getAttribute("data-cat-ch-sort");
+        var sPanel = sortBtn.closest("[data-cat-panel]");
+        if (!sSlug || !sPanel) return;
+        var sUi = getCatUi(sSlug);
+        sUi.sort = sUi.sort === "desc" ? "asc" : "desc";
+        sUi.page = 1;
+        renderChapterPanel(sSlug, sPanel);
+        return;
+      }
+
+      var pgBtn = ev.target.closest("[data-cat-ch-pg]");
+      if (pgBtn && !pgBtn.disabled) {
+        var pSlug = pgBtn.getAttribute("data-cat-slug");
+        var pPanel = pgBtn.closest("[data-cat-panel]");
+        if (!pSlug || !pPanel) return;
+        var pUi = getCatUi(pSlug);
+        pUi.page = parseInt(pgBtn.getAttribute("data-cat-ch-pg") || "1", 10) || 1;
+        renderChapterPanel(pSlug, pPanel);
+      }
+    });
+
+    catalogRoot.addEventListener("input", function (ev) {
+      var search = ev.target.closest("[data-cat-ch-search]");
+      if (!search) return;
+      var slug = search.getAttribute("data-cat-ch-search");
+      var panel = search.closest("[data-cat-panel]");
+      if (!slug || !panel) return;
+      var ui = getCatUi(slug);
+      ui.search = search.value;
+      ui.page = 1;
+      renderChapterPanel(slug, panel);
+    });
+  }
 })();

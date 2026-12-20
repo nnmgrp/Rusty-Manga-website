@@ -2,7 +2,8 @@
 {% block title %}Каталог — Читалка{% endblock %}
 {% block content %}
 <header class="topbar catalog-topbar">
-  <form class="topbar-inner catalog-filters" method="get" action="/">
+  <form class="topbar-inner catalog-filters" method="get" action="/" id="catalog-filter-form">
+    <input type="hidden" name="view" id="catalog-view-input" value="{{ view_param }}">
     <div class="search-box">
       <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input type="search" class="search-input" name="q" value="{{ q }}" placeholder="Поиск" aria-label="Поиск">
@@ -20,8 +21,22 @@
         <option value="completed" {% if status == "completed" %}selected{% endif %}>Завершён</option>
         <option value="hiatus" {% if status == "hiatus" %}selected{% endif %}>Пауза</option>
       </select>
+      <select class="select-ctrl" name="sort" onchange="this.form.submit()" aria-label="Сортировка">
+        <option value="updated" {% if sort == "updated" %}selected{% endif %}>По обновлению</option>
+        <option value="newest" {% if sort == "newest" %}selected{% endif %}>Сначала новые</option>
+        <option value="chapters" {% if sort == "chapters" %}selected{% endif %}>По числу глав</option>
+        <option value="alpha" {% if sort == "alpha" %}selected{% endif %}>По названию</option>
+      </select>
+      <div class="cat-view-toggle" role="group" aria-label="Вид каталога">
+        <button type="button" class="cat-view-btn" data-catalog-view-btn="grid" title="Сетка" aria-label="Сетка" aria-pressed="true">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        </button>
+        <button type="button" class="cat-view-btn" data-catalog-view-btn="list" title="Список с главами" aria-label="Список с главами" aria-pressed="false">
+          <svg class="ic" viewBox="0 0 24 24"><line x1="9" y1="6" x2="20" y2="6"/><line x1="9" y1="12" x2="20" y2="12"/><line x1="9" y1="18" x2="20" y2="18"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>
+        </button>
+      </div>
       {% if nav.is_admin %}
-      <a href="/admin" class="btn-secondary" style="height:36px">+ Добавить</a>
+      <a href="/admin?tab=content" class="btn-secondary catalog-add-btn">+ Добавить</a>
       {% endif %}
     </div>
   </form>
@@ -29,34 +44,148 @@
 
 <div class="page-container">
   <div class="page-body">
-    {% if series.is_empty() %}
-      <div class="empty-state">
-        <div class="empty-title">Каталог пока пуст</div>
-        {% if nav.is_admin %}
-        <div>Создайте первый тайтл и загрузите главу в <a href="/admin" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
-        {% else %}
-        <div>Загляните позже — тайтлы скоро появятся.</div>
-        {% endif %}
-      </div>
-    {% else %}
-      <div class="poster-grid">
-        {% for item in series %}
-          <a href="/manga/{{ item.slug }}" class="manga-card">
-            <div class="poster-frame">
-              {% if !item.cover_url().is_empty() %}
-                <img src="{{ item.cover_url() }}" alt="{{ item.title }}" loading="lazy" decoding="async">
+    <div id="catalog-root" class="cat-root" data-catalog-view="{% if view_param == "list" %}list{% else %}grid{% endif %}" data-explicit-view="{{ view_param }}">
+      <script>
+        (function () {
+          var root = document.getElementById("catalog-root");
+          if (!root) return;
+          var explicit = root.getAttribute("data-explicit-view");
+          var view = explicit === "list" || explicit === "grid" ? explicit : "";
+          try {
+            if (!view) {
+              var saved = localStorage.getItem("manga_site_catalog_view");
+              view = saved === "list" ? "list" : "grid";
+            } else {
+              localStorage.setItem("manga_site_catalog_view", view);
+            }
+          } catch (e) {
+            if (!view) view = "grid";
+          }
+          root.setAttribute("data-catalog-view", view);
+          var btns = document.querySelectorAll("[data-catalog-view-btn]");
+          for (var i = 0; i < btns.length; i++) {
+            var active = btns[i].getAttribute("data-catalog-view-btn") === view;
+            btns[i].classList.toggle("active", active);
+            btns[i].setAttribute("aria-pressed", active ? "true" : "false");
+          }
+        })();
+      </script>
+
+      {% if series.is_empty() %}
+        <div class="empty-state">
+          {% if self.has_active_filters() %}
+            <div class="empty-title">Ничего не найдено</div>
+            <div>Попробуйте изменить запрос или <a href="/" style="color:var(--accent-strong);text-decoration:underline">сбросить фильтры</a>.</div>
+          {% else %}
+            <div class="empty-title">Каталог пока пуст</div>
+            {% if nav.is_admin %}
+            <div>Создайте первый тайтл и загрузите главу в <a href="/admin?tab=content" style="color:var(--accent-strong);text-decoration:underline">админке</a>.</div>
+            {% else %}
+            <div>Загляните позже — тайтлы скоро появятся.</div>
+            {% endif %}
+          {% endif %}
+        </div>
+      {% else %}
+        <div class="cat-list-head">
+          <div class="cat-list-head-left">
+            <span class="cat-list-title">Каталог</span>
+            <span class="cat-count-pill">{{ total_count }}</span>
+            <span class="cat-list-hint">Раскройте тайтл, чтобы перейти к нужной главе</span>
+          </div>
+          <button type="button" class="btn-secondary cat-btn-sm" id="cat-collapse-all-btn" hidden>Свернуть все</button>
+        </div>
+
+        <div class="cat-items">
+          {% for item in series %}
+            <article class="cat-item" data-cat-item="{{ item.slug }}">
+              <div class="cat-item-head">
+                <button type="button" class="cat-expand-btn" data-cat-expand="{{ item.slug }}" aria-expanded="false" aria-label="Показать главы: {{ item.title }}">
+                  <svg class="ic" viewBox="0 0 24 24"><polyline points="9 6 15 12 9 18"/></svg>
+                </button>
+                <a href="/manga/{{ item.slug }}" class="cat-cover-link" aria-label="{{ item.title }}">
+                  <div class="poster-frame">
+                    {% if !item.cover_url().is_empty() %}
+                      <img src="{{ item.cover_url() }}" alt="{{ item.title }}" loading="lazy" decoding="async">
+                    {% else %}
+                      <div class="poster-fallback">{{ item.initial() }}</div>
+                    {% endif %}
+                    <div class="poster-top-row">
+                      <span class="poster-badge poster-badge--format">{{ item.format_short() }}</span>
+                      {% if !item.lib_status_key().is_empty() %}
+                        <span class="poster-badge poster-badge--lib is-{{ item.lib_status_key() }}">{{ item.lib_status_label() }}</span>
+                      {% endif %}
+                    </div>
+                    <div class="poster-bottom-bar">
+                      <span>{{ item.chapter_count }} гл.</span>
+                      <span>{{ item.status_label() }}</span>
+                    </div>
+                  </div>
+                </a>
+
+                <div class="cat-info">
+                  <a href="/manga/{{ item.slug }}" class="cat-title">{{ item.title }}</a>
+                  <div class="cat-grid-meta">
+                    {% if let Some(y) = item.year %}{{ y }} · {% endif %}{{ item.chapter_count }} гл.
+                  </div>
+                  <div class="cat-list-meta">
+                    <span class="cat-chip">{{ item.format_short() }} · {{ item.dir_label() }}</span>
+                    {% if let Some(y) = item.year %}<span class="cat-chip">{{ y }}</span>{% endif %}
+                    <span class="cat-chip cat-chip--status is-{{ item.status_key() }}">{{ item.status_label() }}</span>
+                    <span class="cat-chip cat-chip--accent">{{ item.chapter_count }} гл.</span>
+                    {% if !item.lib_status_key().is_empty() %}
+                      <span class="cat-chip cat-chip--lib is-{{ item.lib_status_key() }}">{{ item.lib_status_label() }}</span>
+                    {% endif %}
+                    {% if !item.author.is_empty() %}
+                      <span class="cat-meta-text">{{ item.author }}</span>
+                    {% endif %}
+                    {% let last_ch = item.last_chapter_text() %}
+                    {% if !last_ch.is_empty() %}
+                      <span class="cat-meta-text">Посл.: {{ last_ch }}</span>
+                    {% endif %}
+                  </div>
+                </div>
+
+                <div class="cat-list-actions">
+                  <button type="button" class="btn-secondary cat-btn-sm" data-cat-expand="{{ item.slug }}" aria-expanded="false">Главы</button>
+                  <a href="{{ item.read_href() }}" class="btn-primary cat-btn-sm">Читать</a>
+                </div>
+              </div>
+
+              <div class="cat-chapters-panel" data-cat-panel="{{ item.slug }}" hidden></div>
+            </article>
+          {% endfor %}
+        </div>
+
+        <nav class="cat-pagination" aria-label="Страницы каталога">
+          <div class="cat-pagination-info">
+            Показано <strong>{{ range_from }}–{{ range_to }}</strong> из <strong>{{ total_count }}</strong>
+          </div>
+          {% if total_pages > 1 %}
+            <div class="cat-pagination-links">
+              {% if has_prev %}
+                <a class="acontent-page-btn" href="{{ prev_url }}" aria-label="Предыдущая страница">‹</a>
               {% else %}
-                <div class="poster-fallback">{{ item.initial() }}</div>
+                <span class="acontent-page-btn is-disabled" aria-disabled="true">‹</span>
+              {% endif %}
+              {% for p in page_items %}
+                {% if p.is_ellipsis %}
+                  <span class="cat-page-ellipsis">…</span>
+                {% else if p.is_current %}
+                  <span class="acontent-page-btn active" aria-current="page">{{ p.num }}</span>
+                {% else %}
+                  <a class="acontent-page-btn" href="{{ p.url }}">{{ p.num }}</a>
+                {% endif %}
+              {% endfor %}
+              {% if has_next %}
+                <a class="acontent-page-btn" href="{{ next_url }}" aria-label="Следующая страница">›</a>
+              {% else %}
+                <span class="acontent-page-btn is-disabled" aria-disabled="true">›</span>
               {% endif %}
             </div>
-            <div class="card-title">{{ item.title }}</div>
-            <div class="card-meta">
-              {% if let Some(y) = item.year %}{{ y }} · {% endif %}{{ item.chapter_count }} гл.
-            </div>
-          </a>
-        {% endfor %}
-      </div>
-    {% endif %}
+          {% endif %}
+        </nav>
+      {% endif %}
+    </div>
   </div>
 </div>
 {% endblock %}

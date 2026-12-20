@@ -3,7 +3,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::FromRow;
 
@@ -11,6 +11,8 @@ use crate::auth::{AuthUser, NavContext, OptionalUser};
 use crate::models::{format_chapter_number, SeriesCatalogRow, SeriesRow};
 use crate::routes::{AppState, HtmlTemplate};
 use crate::thumbs;
+
+const CATALOG_PER_PAGE: i64 = 24;
 
 #[derive(Deserialize, Default)]
 pub struct CatalogQuery {
@@ -20,6 +22,68 @@ pub struct CatalogQuery {
     pub format: String,
     #[serde(default)]
     pub status: String,
+    #[serde(default)]
+    pub sort: String,
+    #[serde(default)]
+    pub view: String,
+    #[serde(default)]
+    pub page: i64,
+}
+
+fn normalize_catalog_sort(raw: &str) -> &'static str {
+    match raw.trim() {
+        "newest" => "newest",
+        "chapters" => "chapters",
+        "alpha" => "alpha",
+        _ => "updated",
+    }
+}
+
+fn normalize_catalog_view(raw: &str) -> &'static str {
+    match raw.trim() {
+        "list" => "list",
+        "grid" => "grid",
+        _ => "",
+    }
+}
+
+fn encode_query_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn build_catalog_page_items(current: i64, total: i64) -> Vec<i64> {
+    if total <= 1 {
+        return Vec::new();
+    }
+    let mut items = Vec::new();
+    let mut last_ellipsis = false;
+    for i in 1..=total {
+        if i == 1 || i == total || (i - current).abs() <= 1 {
+            items.push(i);
+            last_ellipsis = false;
+        } else if !last_ellipsis {
+            items.push(0);
+            last_ellipsis = true;
+        }
+    }
+    items
+}
+
+struct CatalogPageItem {
+    num: i64,
+    url: String,
+    is_current: bool,
+    is_ellipsis: bool,
 }
 
 #[derive(Template)]
@@ -29,7 +93,59 @@ struct CatalogTemplate {
     q: String,
     format: String,
     status: String,
+    sort: String,
+    view_param: String,
     series: Vec<SeriesCatalogRow>,
+    total_count: i64,
+    total_pages: i64,
+    range_from: i64,
+    range_to: i64,
+    has_prev: bool,
+    has_next: bool,
+    prev_url: String,
+    next_url: String,
+    page_items: Vec<CatalogPageItem>,
+}
+
+fn build_catalog_page_url(
+    q: &str,
+    format: &str,
+    status: &str,
+    sort: &str,
+    view_param: &str,
+    target_page: i64,
+) -> String {
+    let mut params = Vec::new();
+    let q_trim = q.trim();
+    if !q_trim.is_empty() {
+        params.push(format!("q={}", encode_query_component(q_trim)));
+    }
+    if !format.is_empty() {
+        params.push(format!("format={}", encode_query_component(format)));
+    }
+    if !status.is_empty() {
+        params.push(format!("status={}", encode_query_component(status)));
+    }
+    if sort != "updated" {
+        params.push(format!("sort={sort}"));
+    }
+    if !view_param.is_empty() {
+        params.push(format!("view={view_param}"));
+    }
+    if target_page > 1 {
+        params.push(format!("page={target_page}"));
+    }
+    if params.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/?{}", params.join("&"))
+    }
+}
+
+impl CatalogTemplate {
+    fn has_active_filters(&self) -> bool {
+        !self.q.trim().is_empty() || !self.format.is_empty() || !self.status.is_empty()
+    }
 }
 
 pub async fn catalog(
@@ -37,39 +153,156 @@ pub async fn catalog(
     OptionalUser(user): OptionalUser,
     Query(query): Query<CatalogQuery>,
 ) -> Response {
-    let pattern = format!("%{}%", query.q.trim());
-    let rows = sqlx::query_as::<_, SeriesCatalogRow>(
-        "SELECT s.id, s.slug, s.title, s.year, s.status, s.format, s.cover_path,
-                (SELECT COUNT(*) FROM chapters c
-                 WHERE c.series_id = s.id AND c.status = 'published') AS chapter_count
+    let q_trim = query.q.trim();
+    let format_trim = query.format.trim();
+    let status_trim = query.status.trim();
+    let sort_key = normalize_catalog_sort(&query.sort);
+    let view_param = normalize_catalog_view(&query.view);
+    let pattern = format!("%{q_trim}%");
+    let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
+
+    let total_count: i64 = match sqlx::query_scalar(
+        "SELECT COUNT(*)
          FROM series s
          WHERE (? = '%%' OR s.title LIKE ? OR s.alt_titles LIKE ? OR s.author LIKE ?)
            AND (? = '' OR s.format = ?)
-           AND (? = '' OR s.status = ?)
-         ORDER BY s.updated_at DESC, s.id DESC",
+           AND (? = '' OR s.status = ?)",
     )
     .bind(&pattern)
     .bind(&pattern)
     .bind(&pattern)
     .bind(&pattern)
-    .bind(query.format.trim())
-    .bind(query.format.trim())
-    .bind(query.status.trim())
-    .bind(query.status.trim())
-    .fetch_all(&state.pool)
-    .await;
+    .bind(format_trim)
+    .bind(format_trim)
+    .bind(status_trim)
+    .bind(status_trim)
+    .fetch_one(&state.pool)
+    .await
+    {
+        Ok(cnt) => cnt,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Ошибка подсчёта каталога: {err}"),
+            )
+                .into_response();
+        }
+    };
+
+    let total_pages = ((total_count + CATALOG_PER_PAGE - 1) / CATALOG_PER_PAGE).max(1);
+    let page = query.page.max(1).min(total_pages);
+    let offset = (page - 1) * CATALOG_PER_PAGE;
+
+    let order_sql = match sort_key {
+        "newest" => "COALESCE(s.year, 0) DESC, s.updated_at DESC, s.id DESC",
+        "chapters" => "chapter_count DESC, s.updated_at DESC, s.id DESC",
+        "alpha" => "s.title COLLATE NOCASE ASC, s.id ASC",
+        _ => "s.updated_at DESC, s.id DESC",
+    };
+
+    let sql = format!(
+        "SELECT s.id, s.slug, s.title, s.year, s.status, s.format, s.reading_direction,
+                s.author, s.cover_path,
+                (SELECT COUNT(*) FROM chapters c
+                 WHERE c.series_id = s.id AND c.status = 'published') AS chapter_count,
+                (SELECT c.number FROM chapters c
+                 WHERE c.series_id = s.id AND c.status = 'published'
+                 ORDER BY c.number DESC, c.id DESC LIMIT 1) AS last_chapter_number,
+                (SELECT c.label FROM chapters c
+                 WHERE c.series_id = s.id AND c.status = 'published'
+                 ORDER BY c.number DESC, c.id DESC LIMIT 1) AS last_chapter_label,
+                (SELECT c.id FROM chapters c
+                 WHERE c.series_id = s.id AND c.status = 'published'
+                 ORDER BY c.number ASC, c.id ASC LIMIT 1) AS first_chapter_id,
+                COALESCE((SELECT le.status FROM library_entries le
+                          WHERE le.user_id = ? AND le.series_id = s.id), '') AS lib_status
+         FROM series s
+         WHERE (? = '%%' OR s.title LIKE ? OR s.alt_titles LIKE ? OR s.author LIKE ?)
+           AND (? = '' OR s.format = ?)
+           AND (? = '' OR s.status = ?)
+         ORDER BY {order_sql}
+         LIMIT ? OFFSET ?"
+    );
+
+    let rows = sqlx::query_as::<_, SeriesCatalogRow>(&sql)
+        .bind(viewer_id)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(format_trim)
+        .bind(format_trim)
+        .bind(status_trim)
+        .bind(status_trim)
+        .bind(CATALOG_PER_PAGE)
+        .bind(offset)
+        .fetch_all(&state.pool)
+        .await;
 
     match rows {
         Ok(mut series) => {
             for item in &mut series {
                 item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
             }
+            let (range_from, range_to) = if total_count == 0 || series.is_empty() {
+                (0, 0)
+            } else {
+                (offset + 1, offset + series.len() as i64)
+            };
+            let page_nums = build_catalog_page_items(page, total_pages);
+            let page_items = page_nums
+                .into_iter()
+                .map(|n| CatalogPageItem {
+                    num: n,
+                    url: if n > 0 {
+                        build_catalog_page_url(
+                            &query.q,
+                            format_trim,
+                            status_trim,
+                            sort_key,
+                            view_param,
+                            n,
+                        )
+                    } else {
+                        String::new()
+                    },
+                    is_current: n == page,
+                    is_ellipsis: n == 0,
+                })
+                .collect();
+            let prev_url = build_catalog_page_url(
+                &query.q,
+                format_trim,
+                status_trim,
+                sort_key,
+                view_param,
+                (page - 1).max(1),
+            );
+            let next_url = build_catalog_page_url(
+                &query.q,
+                format_trim,
+                status_trim,
+                sort_key,
+                view_param,
+                (page + 1).min(total_pages),
+            );
             HtmlTemplate(CatalogTemplate {
                 nav: NavContext::new("catalog", user.as_ref()).with_state(&state),
                 q: query.q,
-                format: query.format,
-                status: query.status,
+                format: format_trim.to_string(),
+                status: status_trim.to_string(),
+                sort: sort_key.to_string(),
+                view_param: view_param.to_string(),
                 series,
+                total_count,
+                total_pages,
+                range_from,
+                range_to,
+                has_prev: page > 1,
+                has_next: page < total_pages,
+                prev_url,
+                next_url,
+                page_items,
             })
             .into_response()
         }
@@ -79,6 +312,128 @@ pub async fn catalog(
         )
             .into_response(),
     }
+}
+
+#[derive(FromRow)]
+struct CatalogChapterDb {
+    id: i64,
+    number: f64,
+    label: String,
+    title: String,
+    created_at: String,
+    page_count: i64,
+    read_page: i64,
+    is_read: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CatalogChapterJson {
+    id: i64,
+    number: f64,
+    label: String,
+    title: String,
+    date: String,
+    page_count: i64,
+    read_page: i64,
+    is_read: bool,
+}
+
+#[derive(Serialize)]
+struct CatalogChaptersResp {
+    slug: String,
+    chapters: Vec<CatalogChapterJson>,
+}
+
+/// GET /api/catalog/{slug}/chapters — публичный список опубликованных глав для раскрываемого режима каталога.
+pub async fn catalog_series_chapters(
+    State(state): State<AppState>,
+    OptionalUser(user): OptionalUser,
+    Path(slug): Path<String>,
+) -> Response {
+    let series_id: Option<i64> =
+        match sqlx::query_scalar("SELECT id FROM series WHERE slug = ? LIMIT 1")
+            .bind(&slug)
+            .fetch_optional(&state.pool)
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": format!("Ошибка БД: {err}") })),
+                )
+                    .into_response();
+            }
+        };
+
+    let Some(series_id) = series_id else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "Тайтл не найден" })),
+        )
+            .into_response();
+    };
+
+    let viewer_id = user.as_ref().map(|u| u.id).unwrap_or(-1);
+    let rows = match sqlx::query_as::<_, CatalogChapterDb>(
+        "SELECT c.id, c.number, c.label, c.title, c.created_at,
+                (SELECT COUNT(*) FROM chapter_pages p WHERE p.chapter_id = c.id) AS page_count,
+                COALESCE((SELECT rp.page FROM reading_progress rp
+                          WHERE rp.chapter_id = c.id AND rp.user_id = ?), 0) AS read_page,
+                EXISTS(SELECT 1 FROM reading_progress rp
+                       WHERE rp.chapter_id = c.id AND rp.user_id = ? AND rp.is_read = 1) AS is_read
+         FROM chapters c
+         WHERE c.series_id = ? AND c.status = 'published'
+         ORDER BY c.number DESC, c.id DESC",
+    )
+    .bind(viewer_id)
+    .bind(viewer_id)
+    .bind(series_id)
+    .fetch_all(&state.pool)
+    .await
+    {
+        Ok(list) => list,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("Ошибка чтения глав: {err}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let chapters = rows
+        .into_iter()
+        .map(|c| {
+            let label = if !c.label.trim().is_empty() {
+                c.label.trim().to_string()
+            } else {
+                format!("Глава {}", format_chapter_number(c.number))
+            };
+            let date = c.created_at.get(..10).unwrap_or(&c.created_at).to_string();
+            CatalogChapterJson {
+                id: c.id,
+                number: c.number,
+                label,
+                title: c.title,
+                date,
+                page_count: c.page_count,
+                read_page: c.read_page,
+                is_read: c.is_read,
+            }
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        )],
+        Json(CatalogChaptersResp { slug, chapters }),
+    )
+        .into_response()
 }
 
 #[derive(FromRow)]
@@ -1104,5 +1459,159 @@ mod tests {
             serde_json::from_str(&body_string(api_res).await).expect("valid json 404");
         assert_eq!(api_json["ok"], false);
         assert_eq!(api_json["error"]["code"], "not_found");
+    }
+
+    #[tokio::test]
+    async fn catalog_sort_and_library_status_work() {
+        let state = test_state("").await;
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'reader', 'x', 'user')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert user");
+        sqlx::query(
+            "INSERT INTO series (id, slug, title, year, status, format, reading_direction, author, updated_at)
+             VALUES
+               (1, 'beta', 'Бета', 2020, 'ongoing', 'manga', 'rtl', 'Автор Б', '2026-01-01T00:00:00Z'),
+               (2, 'alpha', 'Альфа', 2025, 'completed', 'manhwa', 'ltr', 'Автор А', '2026-01-02T00:00:00Z')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert series");
+        sqlx::query(
+            "INSERT INTO chapters (id, series_id, number, label, status)
+             VALUES (10, 1, 1.0, '', 'published'), (11, 1, 2.0, 'Экстра', 'published'), (12, 2, 1.0, '', 'published')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert chapters");
+        sqlx::query(
+            "INSERT INTO library_entries (user_id, series_id, status) VALUES (1, 1, 'reading')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert library");
+
+        let viewer = AuthUser {
+            id: 1,
+            username: "reader".to_string(),
+            display_name: String::new(),
+            bio: String::new(),
+            role: "user".to_string(),
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            approved_at: Some("2026-01-01T00:00:00Z".to_string()),
+            csrf_token: "csrf".to_string(),
+            unread_notifications: 0,
+        };
+        let res = catalog(
+            State(state.clone()),
+            OptionalUser(Some(viewer)),
+            Query(CatalogQuery {
+                sort: "chapters".to_string(),
+                view: "list".to_string(),
+                ..CatalogQuery::default()
+            }),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let html = body_string(res).await;
+        let idx_beta = html.find("href=\"/manga/beta\"").expect("beta link");
+        let idx_alpha = html.find("href=\"/manga/alpha\"").expect("alpha link");
+        assert!(idx_beta < idx_alpha);
+        assert!(html.contains("Читаю"));
+        assert!(html.contains("Экстра"));
+        assert!(html.contains("data-catalog-view=\"list\""));
+
+        let res_newest = catalog(
+            State(state),
+            OptionalUser(None),
+            Query(CatalogQuery {
+                sort: "newest".to_string(),
+                ..CatalogQuery::default()
+            }),
+        )
+        .await;
+        let html_newest = body_string(res_newest).await;
+        let idx_alpha_n = html_newest.find("href=\"/manga/alpha\"").expect("alpha");
+        let idx_beta_n = html_newest.find("href=\"/manga/beta\"").expect("beta");
+        assert!(idx_alpha_n < idx_beta_n);
+    }
+
+    #[tokio::test]
+    async fn catalog_series_chapters_hides_drafts_and_includes_progress() {
+        let state = test_state("").await;
+        sqlx::query(
+            "INSERT INTO users (id, username, password_hash, role) VALUES (1, 'reader', 'x', 'user')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert user");
+        sqlx::query("INSERT INTO series (id, slug, title) VALUES (1, 'test-manga', 'Тест')")
+            .execute(&state.pool)
+            .await
+            .expect("insert series");
+        sqlx::query(
+            "INSERT INTO chapters (id, series_id, number, label, title, status, created_at)
+             VALUES
+               (1, 1, 1.0, '', 'Начало', 'published', '2026-01-01T10:00:00Z'),
+               (2, 1, 2.0, '', 'Секрет', 'draft', '2026-01-02T10:00:00Z'),
+               (3, 1, 3.0, 'Бонус', 'Финал', 'published', '2026-01-03T10:00:00Z')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert chapters");
+        sqlx::query(
+            "INSERT INTO chapter_pages (chapter_id, page_index, file_path)
+             VALUES (1, 0, 'a.webp'), (1, 1, 'b.webp'), (3, 0, 'c.webp')",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert pages");
+        sqlx::query(
+            "INSERT INTO reading_progress (user_id, chapter_id, page, is_read)
+             VALUES (1, 1, 1, 0), (1, 3, 1, 1)",
+        )
+        .execute(&state.pool)
+        .await
+        .expect("insert progress");
+
+        let viewer = AuthUser {
+            id: 1,
+            username: "reader".to_string(),
+            display_name: String::new(),
+            bio: String::new(),
+            role: "user".to_string(),
+            avatar_url: String::new(),
+            muted_until: None,
+            banned_at: None,
+            approved_at: Some("2026-01-01T00:00:00Z".to_string()),
+            csrf_token: "csrf".to_string(),
+            unread_notifications: 0,
+        };
+        let res = catalog_series_chapters(
+            State(state.clone()),
+            OptionalUser(Some(viewer)),
+            Path("test-manga".to_string()),
+        )
+        .await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let json: serde_json::Value =
+            serde_json::from_str(&body_string(res).await).expect("valid json");
+        let chs = json["chapters"].as_array().expect("chapters array");
+        assert_eq!(chs.len(), 2);
+        assert_eq!(chs[0]["label"], "Бонус");
+        assert_eq!(chs[0]["isRead"], true);
+        assert_eq!(chs[0]["pageCount"], 1);
+        assert_eq!(chs[1]["label"], "Глава 1");
+        assert_eq!(chs[1]["readPage"], 1);
+        assert_eq!(chs[1]["pageCount"], 2);
+
+        let missing =
+            catalog_series_chapters(State(state), OptionalUser(None), Path("nope".to_string()))
+                .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -64,10 +64,16 @@ pub struct SeriesCatalogRow {
     pub year: Option<i64>,
     pub status: String,
     pub format: String,
+    pub reading_direction: String,
+    pub author: String,
     pub cover_path: String,
     #[sqlx(skip)]
     pub thumb_url: String,
     pub chapter_count: i64,
+    pub last_chapter_number: Option<f64>,
+    pub last_chapter_label: Option<String>,
+    pub first_chapter_id: Option<i64>,
+    pub lib_status: String,
 }
 
 impl SeriesCatalogRow {
@@ -88,6 +94,78 @@ impl SeriesCatalogRow {
             .next()
             .map(|c| c.to_uppercase().collect())
             .unwrap_or_else(|| "?".to_string())
+    }
+
+    pub fn format_short(&self) -> &'static str {
+        match self.format.as_str() {
+            "manhwa" => "Манхва",
+            "comic" => "Комикс",
+            _ => "Манга",
+        }
+    }
+
+    pub fn dir_label(&self) -> &'static str {
+        if self.format == "manhwa" {
+            "Лента"
+        } else if self.reading_direction == "ltr" {
+            "LTR"
+        } else {
+            "RTL"
+        }
+    }
+
+    pub fn status_label(&self) -> &'static str {
+        match self.status.as_str() {
+            "completed" => "Завершён",
+            "hiatus" => "Пауза",
+            _ => "Онгоинг",
+        }
+    }
+
+    pub fn status_key(&self) -> &'static str {
+        match self.status.as_str() {
+            "completed" => "completed",
+            "hiatus" => "hiatus",
+            _ => "ongoing",
+        }
+    }
+
+    pub fn last_chapter_text(&self) -> String {
+        if let Some(ref lbl) = self.last_chapter_label {
+            let trimmed = lbl.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        match self.last_chapter_number {
+            Some(num) => format!("Глава {}", format_chapter_number(num)),
+            None => String::new(),
+        }
+    }
+
+    pub fn lib_status_label(&self) -> &'static str {
+        match self.lib_status.as_str() {
+            "reading" => "Читаю",
+            "planned" => "В планах",
+            "completed" => "Прочитано",
+            _ => "",
+        }
+    }
+
+    pub fn lib_status_key(&self) -> &'static str {
+        match self.lib_status.as_str() {
+            "reading" => "reading",
+            "planned" => "planned",
+            "completed" => "completed",
+            _ => "",
+        }
+    }
+
+    pub fn read_href(&self) -> String {
+        match self.first_chapter_id {
+            Some(id) => format!("/read/{id}"),
+            None => format!("/manga/{}", self.slug),
+        }
     }
 }
 

@@ -319,6 +319,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/series/{slug}/chapters.json",
             get(routes::reader_api::series_chapters),
         )
+        .route(
+            "/api/catalog/{slug}/chapters",
+            get(routes::pages::catalog_series_chapters),
+        )
         .route("/admin", get(routes::admin::admin_page))
         .route(
             "/admin/settings/registration",
