@@ -984,63 +984,146 @@
         </form>
       </section>
 
-      <section class="admin-card" style="margin-top:24px">
-        <h2>Регистрация и инвайт-коды</h2>
-        <div class="admin-grid" style="gap:20px">
-          <form method="post" action="/admin/settings/registration" class="admin-form">
+      <section class="invite-settings-card" id="invite-settings-root" style="margin-top:24px">
+        <div class="invite-settings-header">
+          <div class="anews-card-title">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+            <h2 style="margin:0;font-size:17px">Регистрация и инвайт-коды</h2>
+          </div>
+          <p class="invite-settings-desc" style="margin-top:4px">Управление доступом новых пользователей и одноразовыми / многоразовыми приглашениями.</p>
+        </div>
+
+        <div class="invite-settings-section">
+          <form method="post" action="/admin/settings/registration" class="invite-settings-mode-row">
             <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <label class="field">
-              <span>Режим регистрации</span>
-              <select name="registration_mode">
+            <div class="invite-settings-mode-info">
+              <div class="invite-settings-label">Режим регистрации</div>
+              <p class="invite-settings-desc" id="invite-reg-mode-desc">
+                {% if registration_mode == "open" %}Любой посетитель может зарегистрироваться и сразу войти.
+                {% else if registration_mode == "approval" %}Новые аккаунты ожидают ручного подтверждения модератором.
+                {% else if registration_mode == "invite" %}Регистрация доступна только по действующему инвайт-коду.
+                {% else %}Регистрация новых аккаунтов полностью закрыта.{% endif %}
+              </p>
+            </div>
+            <div class="invite-settings-mode-controls">
+              <select name="registration_mode" class="invite-settings-select" id="invite-reg-mode-select" aria-label="Режим регистрации">
                 <option value="open" {% if registration_mode == "open" %}selected{% endif %}>Открытая (сразу вход)</option>
                 <option value="approval" {% if registration_mode == "approval" %}selected{% endif %}>Подтверждение модератором</option>
                 <option value="invite" {% if registration_mode == "invite" %}selected{% endif %}>По инвайт-кодам</option>
                 <option value="closed" {% if registration_mode == "closed" %}selected{% endif %}>Закрытая</option>
               </select>
-            </label>
-            <button type="submit" class="btn-secondary" style="height:38px">Сохранить режим</button>
-          </form>
-
-          <form method="post" action="/admin/invites" class="admin-form">
-            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-            <div class="field-row">
-              <label class="field">
-                <span>Лимит использований</span>
-                <input type="number" name="max_uses" min="1" max="100" value="1">
-              </label>
-              <label class="field">
-                <span>Свой код (опционально)</span>
-                <input type="text" name="custom_code" maxlength="32" placeholder="сгенерируется сам">
-              </label>
+              <button type="submit" class="btn-secondary" style="height:40px">Сохранить режим</button>
             </div>
-            <label class="field">
-              <span>Заметка</span>
-              <input type="text" name="note" maxlength="120" placeholder="Для друга / команды">
-            </label>
-            <button type="submit" class="btn-primary">Создать инвайт</button>
+          </form>
+        </div>
+
+        <div class="invite-settings-section">
+          <div class="invite-settings-subhead">
+            <h3 class="invite-settings-subtitle">Создать инвайт-код</h3>
+            {% if !invites.is_empty() %}
+              <a href="#invite-codes-list" class="invite-settings-link">К списку ({{ invites.len() }}) ↓</a>
+            {% endif %}
+          </div>
+
+          <form method="post" action="/admin/invites" id="invite-create-form">
+            <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+            <div class="invite-settings-grid">
+              <div class="invite-settings-field">
+                <label for="invite-max-uses">Лимит использований</label>
+                <div class="invite-settings-stepper">
+                  <button type="button" data-invite-step="-1" aria-label="Уменьшить">−</button>
+                  <input type="number" name="max_uses" id="invite-max-uses" min="1" max="100" value="1">
+                  <button type="button" data-invite-step="1" aria-label="Увеличить">+</button>
+                </div>
+                <div class="invite-settings-chips">
+                  <button type="button" class="invite-chip active" data-invite-preset="1">1</button>
+                  <button type="button" class="invite-chip" data-invite-preset="5">5</button>
+                  <button type="button" class="invite-chip" data-invite-preset="10">10</button>
+                  <button type="button" class="invite-chip" data-invite-preset="25">25</button>
+                </div>
+              </div>
+
+              <div class="invite-settings-field">
+                <label for="invite-custom-code">Свой код (опционально)</label>
+                <div class="invite-settings-code-wrap">
+                  <input type="text" name="custom_code" id="invite-custom-code" class="invite-settings-input" maxlength="32" placeholder="сгенерируется сам" autocomplete="off" spellcheck="false">
+                  <button type="button" class="invite-settings-gen-btn" id="invite-gen-code-btn" title="Сгенерировать код" aria-label="Сгенерировать код">
+                    <svg class="ic" viewBox="0 0 24 24"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="invite-settings-field invite-settings-field--note">
+                <label for="invite-note">Заметка</label>
+                <input type="text" name="note" id="invite-note" class="invite-settings-input" maxlength="120" placeholder="Для друга / команды">
+              </div>
+            </div>
+
+            <div class="invite-settings-actions">
+              <span class="invite-settings-note">Если оставить код пустым, сервер сгенерирует его автоматически.</span>
+              <button type="submit" class="btn-primary forum-composer-submit" style="height:40px;padding:0 18px">Создать инвайт</button>
+            </div>
           </form>
         </div>
 
         {% if !invites.is_empty() %}
-          <div class="chapter-list" style="margin-top:16px">
-            {% for inv in invites %}
-              <div class="chapter-row">
-                <div class="chapter-main">
-                  <span class="chapter-name">
-                    <code>{{ inv.code }}</code>
-                    {% if inv.is_revoked() %}<span class="draft-badge">Отозван</span>
-                    {% else if inv.is_exhausted() %}<span class="draft-badge">Исчерпан</span>{% endif %}
-                  </span>
-                  <span class="chapter-meta">{{ inv.uses }} / {{ inv.max_uses }} · {{ inv.created_short() }}{% if !inv.note.is_empty() %} · {{ inv.note }}{% endif %}</span>
-                </div>
-                {% if !inv.is_revoked() %}
-                  <form method="post" action="/admin/invites/{{ inv.code }}/revoke">
-                    <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
-                    <button type="submit" class="text-btn danger">Отозвать</button>
-                  </form>
-                {% endif %}
+          <div class="invite-settings-section" id="invite-codes-list">
+            <div class="acontent-toolbar" style="margin-bottom:12px">
+              <div class="invite-settings-subhead" style="margin:0">
+                <h3 class="invite-settings-subtitle">Активные и прошлые коды</h3>
+                <span class="anews-pill anews-tabular" id="invite-visible-count">{{ invites.len() }}</span>
               </div>
-            {% endfor %}
+              <div class="invite-list-controls">
+                <input type="search" id="invite-search" class="anews-search-input" placeholder="Поиск по коду или заметке…" style="width:220px">
+                <div class="acontent-filters" role="group" aria-label="Фильтр кодов">
+                  <button type="button" class="anews-filter-chip active" data-invite-filter="all">Все</button>
+                  <button type="button" class="anews-filter-chip" data-invite-filter="active">Активные</button>
+                  <button type="button" class="anews-filter-chip" data-invite-filter="exhausted">Исчерпаны</button>
+                  <button type="button" class="anews-filter-chip" data-invite-filter="revoked">Отозваны</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="invite-codes-scroll" id="invite-codes-scroll">
+              {% for inv in invites %}
+                <div class="invite-code-row"
+                     data-status="{% if inv.is_revoked() %}revoked{% else if inv.is_exhausted() %}exhausted{% else %}active{% endif %}"
+                     data-search="{{ inv.code }} {{ inv.note }}">
+                  <div class="invite-code-main">
+                    <div class="invite-code-head">
+                      <code class="invite-code-pill">{{ inv.code }}</code>
+                      <button type="button" class="invite-copy-btn" data-copy-invite="{{ inv.code }}" title="Скопировать код">
+                        <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span>Копировать</span>
+                      </button>
+                      {% if inv.is_revoked() %}
+                        <span class="anews-badge anews-badge--muted">Отозван</span>
+                      {% else if inv.is_exhausted() %}
+                        <span class="anews-badge anews-badge--banner">Исчерпан</span>
+                      {% else %}
+                        <span class="anews-badge anews-badge--ok">Активен</span>
+                      {% endif %}
+                    </div>
+                    <div class="invite-code-meta">
+                      <span class="anews-tabular">Использовано: <strong>{{ inv.uses }} / {{ inv.max_uses }}</strong></span>
+                      <span>· {{ inv.created_short() }}</span>
+                      {% if !inv.note.is_empty() %}<span>· {{ inv.note }}</span>{% endif %}
+                    </div>
+                  </div>
+                  <div class="anews-row-actions">
+                    {% if !inv.is_revoked() %}
+                      <form method="post" action="/admin/invites/{{ inv.code }}/revoke" onsubmit="return confirm('Отозвать инвайт-код {{ inv.code }}?')">
+                        <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                        <button type="submit" class="text-btn danger">Отозвать</button>
+                      </form>
+                    {% endif %}
+                  </div>
+                </div>
+              {% endfor %}
+            </div>
+            <div class="empty-state" id="invite-empty-filter" hidden style="padding:20px 16px">
+              <div class="empty-title">Коды не найдены</div>
+            </div>
           </div>
         {% endif %}
       </section>

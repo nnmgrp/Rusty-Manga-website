@@ -1960,4 +1960,120 @@
     }
   });
   document.querySelectorAll("[data-forum-upload-box]").forEach(refreshForumUploadCounter);
+
+  // Admin → Settings: Registration & invite codes (.invite-settings-*)
+  var inviteRoot = document.getElementById("invite-settings-root");
+  if (inviteRoot) {
+    var regSel = document.getElementById("invite-reg-mode-select");
+    var regDesc = document.getElementById("invite-reg-mode-desc");
+    var regHints = {
+      open: "Любой посетитель может зарегистрироваться и сразу войти.",
+      approval: "Новые аккаунты ожидают ручного подтверждения модератором.",
+      invite: "Регистрация доступна только по действующему инвайт-коду.",
+      closed: "Регистрация новых аккаунтов полностью закрыта."
+    };
+    if (regSel && regDesc) {
+      regSel.addEventListener("change", function () {
+        regDesc.textContent = regHints[regSel.value] || "";
+      });
+    }
+
+    var maxInput = document.getElementById("invite-max-uses");
+    function syncInviteChips() {
+      if (!maxInput) return;
+      var val = parseInt(maxInput.value || "1", 10);
+      if (isNaN(val)) val = 1;
+      val = Math.max(1, Math.min(100, val));
+      maxInput.value = String(val);
+      inviteRoot.querySelectorAll("[data-invite-preset]").forEach(function (ch) {
+        ch.classList.toggle("active", parseInt(ch.getAttribute("data-invite-preset") || "0", 10) === val);
+      });
+    }
+    if (maxInput) {
+      maxInput.addEventListener("input", syncInviteChips);
+      inviteRoot.querySelectorAll("[data-invite-step]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var delta = parseInt(btn.getAttribute("data-invite-step") || "0", 10);
+          var cur = parseInt(maxInput.value || "1", 10) || 1;
+          maxInput.value = String(Math.max(1, Math.min(100, cur + delta)));
+          syncInviteChips();
+        });
+      });
+      inviteRoot.querySelectorAll("[data-invite-preset]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          maxInput.value = btn.getAttribute("data-invite-preset") || "1";
+          syncInviteChips();
+        });
+      });
+    }
+
+    var genBtn = document.getElementById("invite-gen-code-btn");
+    var codeInput = document.getElementById("invite-custom-code");
+    if (genBtn && codeInput) {
+      genBtn.addEventListener("click", function () {
+        var chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var arr = new Uint8Array(10);
+        if (window.crypto && window.crypto.getRandomValues) {
+          window.crypto.getRandomValues(arr);
+        } else {
+          for (var i = 0; i < arr.length; i += 1) arr[i] = Math.floor(Math.random() * 256);
+        }
+        var out = "";
+        for (var j = 0; j < arr.length; j += 1) {
+          out += chars[arr[j] % chars.length];
+          if (j === 4) out += "-";
+        }
+        codeInput.value = out;
+        codeInput.focus();
+      });
+    }
+
+    var invSearch = document.getElementById("invite-search");
+    var invScroll = document.getElementById("invite-codes-scroll");
+    var invCount = document.getElementById("invite-visible-count");
+    var invEmpty = document.getElementById("invite-empty-filter");
+    var invFilter = "all";
+    function applyInviteFilter() {
+      if (!invScroll) return;
+      var q = invSearch ? invSearch.value.trim().toLowerCase() : "";
+      var visible = 0;
+      invScroll.querySelectorAll(".invite-code-row").forEach(function (row) {
+        var st = row.getAttribute("data-status") || "";
+        var hay = (row.getAttribute("data-search") || "").toLowerCase();
+        var show = (invFilter === "all" || st === invFilter) && (!q || hay.indexOf(q) !== -1);
+        row.hidden = !show;
+        if (show) visible += 1;
+      });
+      if (invCount) invCount.textContent = String(visible);
+      if (invEmpty) invEmpty.hidden = visible !== 0;
+    }
+    if (invSearch) invSearch.addEventListener("input", applyInviteFilter);
+    inviteRoot.querySelectorAll("[data-invite-filter]").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        invFilter = chip.getAttribute("data-invite-filter") || "all";
+        inviteRoot.querySelectorAll("[data-invite-filter]").forEach(function (c) {
+          c.classList.toggle("active", c === chip);
+        });
+        applyInviteFilter();
+      });
+    });
+
+    inviteRoot.addEventListener("click", function (ev) {
+      var copyBtn = ev.target.closest("[data-copy-invite]");
+      if (!copyBtn) return;
+      var code = copyBtn.getAttribute("data-copy-invite") || "";
+      var label = copyBtn.querySelector("span");
+      function markCopied() {
+        copyBtn.classList.add("is-copied");
+        if (label) label.textContent = "Скопировано";
+        setTimeout(function () {
+          copyBtn.classList.remove("is-copied");
+          if (label) label.textContent = "Копировать";
+        }, 1600);
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).then(markCopied).catch(function () {});
+      }
+    });
+  }
 })();
