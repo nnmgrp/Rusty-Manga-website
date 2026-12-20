@@ -138,7 +138,7 @@ pub async fn reports_page(
     .await
     .unwrap_or_default();
 
-    let nav = NavContext::new("mod", Some(&moderator));
+    let nav = NavContext::new("mod", Some(&moderator)).with_banner(state.active_banner());
     let notice_ok = match q.ok.as_str() {
         "resolved" => "Жалоба закрыта.",
         "dismissed" => "Жалоба отклонена.",
@@ -416,7 +416,7 @@ pub async fn users_page(
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
-    let nav = NavContext::new("mod_users", Some(&moderator));
+    let nav = NavContext::new("mod_users", Some(&moderator)).with_banner(state.active_banner());
     HtmlTemplate(ModUsersTemplate { nav, items }).into_response()
 }
 
@@ -740,6 +740,6 @@ pub async fn log_page(State(state): State<AppState>, OptionalUser(user): Optiona
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
-    let nav = NavContext::new("mod_log", Some(&moderator));
+    let nav = NavContext::new("mod_log", Some(&moderator)).with_banner(state.active_banner());
     HtmlTemplate(ModLogTemplate { nav, items }).into_response()
 }

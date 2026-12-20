@@ -13,7 +13,7 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, SqlitePool};
 
-use crate::routes::AppState;
+use crate::routes::{AppState, SiteBanner};
 
 pub const SESSION_COOKIE_NAME: &str = "mrv_session";
 pub const USER_SESSION_TTL_SECS: i64 = 24 * 3600;
@@ -233,6 +233,7 @@ pub struct NavContext {
     pub is_moderator: bool,
     pub csrf_token: String,
     pub unread_notifications: i64,
+    pub banner: Option<SiteBanner>,
 }
 
 impl NavContext {
@@ -249,6 +250,7 @@ impl NavContext {
                 is_moderator: u.can_moderate(),
                 csrf_token: u.csrf_token.clone(),
                 unread_notifications: u.unread_notifications,
+                banner: None,
             },
             None => Self {
                 active,
@@ -261,8 +263,14 @@ impl NavContext {
                 is_moderator: false,
                 csrf_token: String::new(),
                 unread_notifications: 0,
+                banner: None,
             },
         }
+    }
+
+    pub fn with_banner(mut self, banner: Option<SiteBanner>) -> Self {
+        self.banner = banner;
+        self
     }
 }
 

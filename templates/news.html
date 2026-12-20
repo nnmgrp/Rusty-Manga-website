@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Новости и о сайте — Читалка{% endblock %}
+{% block content %}
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="topbar-title">О сайте и новости</div>
+  </div>
+</header>
+
+<div class="page-container">
+  <div class="page-body">
+    {% if !about_text.is_empty() %}
+      <section class="admin-card news-about">
+        <h2>О сайте</h2>
+        <div class="news-body">{{ about_text }}</div>
+      </section>
+    {% endif %}
+
+    <div class="tabs-bar" style="margin-top:{% if !about_text.is_empty() %}20px{% else %}0{% endif %}">
+      <a href="/news" class="tab-btn {% if active_kind == "all" %}active{% endif %}">Все</a>
+      <a href="/news?kind=announcement" class="tab-btn {% if active_kind == "announcement" %}active{% endif %}">Анонсы</a>
+      <a href="/news?kind=changelog" class="tab-btn {% if active_kind == "changelog" %}active{% endif %}">Обновления</a>
+    </div>
+
+    {% if items.is_empty() %}
+      <div class="empty-state">
+        <div class="empty-title">Записей пока нет</div>
+        <div>Здесь будут появляться анонсы и журнал обновлений сайта.</div>
+      </div>
+    {% else %}
+      <div class="news-list">
+        {% for item in items %}
+          <article class="admin-card news-card {% if item.pinned %}news-pinned{% endif %}">
+            <div class="news-head">
+              <span class="draft-badge">{{ item.kind_label() }}</span>
+              {% if item.pinned %}
+                <span class="draft-badge" style="color:var(--accent-strong);border-color:var(--accent)">Закреплено</span>
+              {% endif %}
+              <span class="chapter-meta news-date">{{ item.created_short() }} · {{ item.author_label() }}</span>
+            </div>
+            <h3 class="news-title">{{ item.title }}</h3>
+            {% if !item.body.is_empty() %}
+              <div class="news-body">{{ item.body }}</div>
+            {% endif %}
+          </article>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

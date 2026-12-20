@@ -222,6 +222,73 @@
       {% endif %}
     </section>
 
+    <section class="admin-card" style="margin-top:24px">
+      <h2>Плашка о сайте, анонсы и обновления</h2>
+      <div class="admin-grid" style="gap:20px">
+        <form method="post" action="/admin/settings/about" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <label class="field">
+            <span>Текст блока «О сайте» (страница /news, до 2000 символов)</span>
+            <textarea name="site_about" rows="5" maxlength="2000" placeholder="О проекте, команде, правилах…">{{ site_about }}</textarea>
+          </label>
+          <button type="submit" class="btn-secondary" style="height:38px">Сохранить «О сайте»</button>
+        </form>
+
+        <form method="post" action="/admin/announcements" class="admin-form">
+          <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+          <div class="field-row">
+            <label class="field">
+              <span>Тип записи</span>
+              <select name="kind">
+                <option value="announcement">Анонс (/news)</option>
+                <option value="changelog">Обновление (/news)</option>
+                <option value="banner">Верхняя плашка (на всех страницах)</option>
+              </select>
+            </label>
+            <label class="auth-remember" style="align-self:flex-end;height:38px">
+              <input type="checkbox" name="pinned" value="1">
+              <span>Закрепить</span>
+            </label>
+          </div>
+          <label class="field">
+            <span>Заголовок *</span>
+            <input type="text" name="title" required maxlength="140" placeholder="Обновление читалки или важный анонс">
+          </label>
+          <label class="field">
+            <span>Текст</span>
+            <textarea name="body" rows="3" maxlength="2000" placeholder="Подробности…"></textarea>
+          </label>
+          <button type="submit" class="btn-primary">Опубликовать</button>
+        </form>
+      </div>
+
+      {% if !announcements.is_empty() %}
+        <div class="chapter-list" style="margin-top:16px">
+          {% for a in announcements %}
+            <div class="chapter-row">
+              <div class="chapter-main">
+                <span class="chapter-name">
+                  <span class="draft-badge">{{ a.kind_label() }}</span>
+                  {{ a.title }}
+                  {% if a.pinned %}<span class="draft-badge">Закреплено</span>{% endif %}
+                  {% if !a.active %}<span class="draft-badge">Скрыто</span>{% endif %}
+                </span>
+                <span class="chapter-meta">{{ a.created_short() }}{% if !a.body.is_empty() %} · {{ a.body }}{% endif %}</span>
+              </div>
+              <form method="post" action="/admin/announcements/{{ a.id }}/toggle">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <button type="submit" class="text-btn">{% if a.active %}Скрыть{% else %}Показать{% endif %}</button>
+              </form>
+              <form method="post" action="/admin/announcements/{{ a.id }}/delete" onsubmit="return confirm('Удалить эту запись?')">
+                <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+                <button type="submit" class="text-btn danger">Удалить</button>
+              </form>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    </section>
+
     {% if !series.is_empty() %}
       <section class="admin-card" style="margin-top:24px">
         <h2>Сжатие текущих страниц в WebP</h2>

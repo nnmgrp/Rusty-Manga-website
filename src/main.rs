@@ -2,6 +2,7 @@ mod auth;
 mod cli;
 mod config;
 mod db;
+mod logging;
 mod media;
 mod models;
 mod routes;
@@ -21,7 +22,6 @@ use axum::Router;
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
-use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
 use crate::routes::AppState;
@@ -31,14 +31,10 @@ const MAX_JSON_BYTES: usize = 64 * 1024; // 64 КБ на JSON-запросы к�
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("manga_site=info,tower_http=info")),
-        )
-        .init();
-
     let cfg = Config::from_env();
+    let log_path = logging::init_logging(&cfg.log_dir)?;
+    tracing::info!("Лог-файл: {}", log_path.display());
+
     fs::create_dir_all(&cfg.media_dir)?;
     let pool = db::init_pool(&cfg.database_url).await?;
 
@@ -115,7 +111,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         trust_proxy: cfg.trust_proxy,
         public_base_url: cfg.public_base_url.clone(),
         rate_limiter: auth::AuthRateLimiter::default(),
+        banner: std::sync::Arc::default(),
     };
+    state.refresh_banner().await;
 
     let upload_routes = Router::new()
         .route("/admin/series", post(routes::admin::create_series))
@@ -131,7 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/account/avatar",
             post(routes::profile::upload_avatar_submit),
         )
-        .layer(DefaultBodyLimit::max(12 * 1024 * 1024));
+        .layer(DefaultBodyLimit::max(28 * 1024 * 1024));
 
     let comments_routes = Router::new()
         .route(
@@ -169,6 +167,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/read/{chapter_id}", get(routes::pages::read_chapter))
         .route("/library", get(routes::pages::library))
         .route("/updates", get(routes::pages::updates))
+        .route("/news", get(routes::news::news_page))
         .route("/history", get(routes::pages::history))
         .route("/history/clear", post(routes::user_api::clear_history))
         .route(
@@ -219,6 +218,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/admin/settings/registration",
             post(routes::admin::update_registration_settings),
+        )
+        .route(
+            "/admin/settings/about",
+            post(routes::news::update_about_submit),
+        )
+        .route(
+            "/admin/announcements",
+            post(routes::news::create_announcement),
+        )
+        .route(
+            "/admin/announcements/{id}/toggle",
+            post(routes::news::toggle_announcement),
+        )
+        .route(
+            "/admin/announcements/{id}/delete",
+            post(routes::news::delete_announcement),
         )
         .route("/admin/invites", post(routes::admin::create_invite))
         .route(

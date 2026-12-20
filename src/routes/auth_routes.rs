@@ -57,7 +57,7 @@ pub async fn login_page(
         "login"
     };
     HtmlTemplate(LoginTemplate {
-        nav: NavContext::new("auth", None),
+        nav: NavContext::new("auth", None).with_banner(state.active_banner()),
         mode,
         next: safe_next_path(&q.next).to_string(),
         error: String::new(),
@@ -562,7 +562,7 @@ async fn render_account(
     (
         status,
         HtmlTemplate(AccountTemplate {
-            nav: NavContext::new("account", Some(user)),
+            nav: NavContext::new("account", Some(user)).with_banner(state.active_banner()),
             username: user.username.clone(),
             display_name: user.display_name.clone(),
             bio: user.bio.clone(),
@@ -791,7 +791,7 @@ async fn render_auth_status_with_invite(
     (
         status,
         HtmlTemplate(LoginTemplate {
-            nav: NavContext::new("auth", None),
+            nav: NavContext::new("auth", None).with_banner(state.active_banner()),
             mode,
             next: next.to_string(),
             error: error.to_string(),
@@ -849,6 +849,7 @@ mod tests {
             trust_proxy: false,
             public_base_url: String::new(),
             rate_limiter: crate::auth::AuthRateLimiter::default(),
+            banner: std::sync::Arc::default(),
         }
     }
 

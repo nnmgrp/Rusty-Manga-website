@@ -298,7 +298,7 @@ pub async fn profile_page(
     };
 
     HtmlTemplate(ProfileTemplate {
-        nav: NavContext::new("profile", viewer.as_ref()),
+        nav: NavContext::new("profile", viewer.as_ref()).with_banner(state.active_banner()),
         username: target.username.clone(),
         initial: initial_char(&display_name),
         display_name,
@@ -398,7 +398,7 @@ pub async fn upload_avatar_submit(
                     if data.len() > media::MAX_AVATAR_BYTES {
                         return Redirect::to(&format!(
                             "/account?err={}",
-                            url_encode("Аватар слишком большой (максимум 10 МБ)")
+                            url_encode("Аватар слишком большой (максимум 25 МБ)")
                         ))
                         .into_response();
                     }
@@ -435,6 +435,7 @@ pub async fn upload_avatar_submit(
 
     let media_dir = state.media_dir.clone();
     let user_id = user.id;
+    let bytes_len = bytes.len();
     let saved = tokio::task::spawn_blocking(move || {
         media::save_user_avatar(&media_dir, user_id, &bytes, crop)
     })
@@ -445,6 +446,7 @@ pub async fn upload_avatar_submit(
     let avatar_url = match saved {
         Ok(url) => url,
         Err(msg) => {
+            tracing::warn!("Ошибка загрузки аватара user_id={user_id} ({bytes_len} байт): {msg}");
             return Redirect::to(&format!("/account?err={}", url_encode(&msg))).into_response();
         }
     };
@@ -535,7 +537,7 @@ pub async fn feed_page(
 
     let unread_count = user.unread_notifications;
     HtmlTemplate(FeedTemplate {
-        nav: NavContext::new("feed", Some(&user)),
+        nav: NavContext::new("feed", Some(&user)).with_banner(state.active_banner()),
         items,
         unread_count,
     })

@@ -11,9 +11,9 @@ use zip::ZipArchive;
 
 pub const WEBP_LOSSY_QUALITY: u8 = 90;
 pub const AVATAR_SIZE: u32 = 512;
-pub const MAX_AVATAR_BYTES: usize = 10 * 1024 * 1024;
-const MAX_AVATAR_DECODE_DIM: u32 = 8_192;
-const MAX_AVATAR_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_AVATAR_BYTES: usize = 25 * 1024 * 1024;
+const MAX_AVATAR_DECODE_DIM: u32 = 16_384;
+const MAX_AVATAR_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_WEBP_DIM: u32 = 16_383;
 
 /// Нормализованная квадратная область обрезки аватара (доли исходного изображения).
@@ -211,7 +211,7 @@ pub fn encode_avatar_to_webp_with_crop(
         return Err("Файл аватара пуст".to_string());
     }
     if bytes.len() > MAX_AVATAR_BYTES {
-        return Err("Аватар слишком большой (максимум 10 МБ)".to_string());
+        return Err("Аватар слишком большой (максимум 25 МБ)".to_string());
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_AVATAR_DECODE_DIM);

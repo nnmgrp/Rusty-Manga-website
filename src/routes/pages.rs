@@ -65,7 +65,7 @@ pub async fn catalog(
                 item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
             }
             HtmlTemplate(CatalogTemplate {
-                nav: NavContext::new("catalog", user.as_ref()),
+                nav: NavContext::new("catalog", user.as_ref()).with_banner(state.active_banner()),
                 q: query.q,
                 format: query.format,
                 status: query.status,
@@ -268,7 +268,7 @@ pub async fn series_detail(
         "summary_large_image"
     };
     let genres = series.genres();
-    let nav = NavContext::new("catalog", user.as_ref());
+    let nav = NavContext::new("catalog", user.as_ref()).with_banner(state.active_banner());
 
     HtmlTemplate(DetailTemplate {
         nav,
@@ -526,7 +526,7 @@ pub async fn library(
                 item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
             }
             HtmlTemplate(LibraryTemplate {
-                nav: NavContext::new("library", Some(user)),
+                nav: NavContext::new("library", Some(user)).with_banner(state.active_banner()),
                 tab,
                 items,
             })
@@ -615,7 +615,7 @@ pub async fn updates(State(state): State<AppState>, OptionalUser(user): Optional
                 item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
             }
             HtmlTemplate(UpdatesTemplate {
-                nav: NavContext::new("updates", user.as_ref()),
+                nav: NavContext::new("updates", user.as_ref()).with_banner(state.active_banner()),
                 items,
             })
             .into_response()
@@ -722,7 +722,7 @@ pub async fn history(State(state): State<AppState>, OptionalUser(user): Optional
                 item.thumb_url = thumbs::cover_display_url(&state.media_dir, &item.cover_path);
             }
             HtmlTemplate(HistoryTemplate {
-                nav: NavContext::new("history", Some(user)),
+                nav: NavContext::new("history", Some(user)).with_banner(state.active_banner()),
                 items,
             })
             .into_response()
@@ -968,6 +968,7 @@ mod tests {
             trust_proxy: false,
             public_base_url: public_base_url.to_string(),
             rate_limiter: crate::auth::AuthRateLimiter::default(),
+            banner: std::sync::Arc::default(),
         }
     }
 

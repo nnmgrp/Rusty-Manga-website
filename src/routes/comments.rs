@@ -1017,6 +1017,7 @@ mod tests {
             trust_proxy: false,
             public_base_url: String::new(),
             rate_limiter: crate::auth::AuthRateLimiter::default(),
+            banner: std::sync::Arc::default(),
         }
     }
 

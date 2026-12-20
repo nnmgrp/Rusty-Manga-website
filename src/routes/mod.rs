@@ -2,19 +2,28 @@ pub mod admin;
 pub mod auth_routes;
 pub mod comments;
 pub mod moderation;
+pub mod news;
 pub mod pages;
 pub mod profile;
 pub mod reader_api;
 pub mod user_api;
 
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 use askama::Template;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
-use sqlx::SqlitePool;
+use sqlx::{FromRow, SqlitePool};
 
 use crate::auth::AuthRateLimiter;
+
+#[derive(Debug, Clone, FromRow)]
+pub struct SiteBanner {
+    pub id: i64,
+    pub title: String,
+    pub body: String,
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -24,6 +33,30 @@ pub struct AppState {
     pub trust_proxy: bool,
     pub public_base_url: String,
     pub rate_limiter: AuthRateLimiter,
+    pub banner: Arc<RwLock<Option<SiteBanner>>>,
+}
+
+impl AppState {
+    pub fn active_banner(&self) -> Option<SiteBanner> {
+        self.banner.read().ok().and_then(|g| g.clone())
+    }
+
+    pub async fn refresh_banner(&self) {
+        let latest = sqlx::query_as::<_, SiteBanner>(
+            "SELECT id, title, body
+             FROM site_announcements
+             WHERE kind = 'banner' AND active = 1
+             ORDER BY pinned DESC, created_at DESC, id DESC
+             LIMIT 1",
+        )
+        .fetch_optional(&self.pool)
+        .await
+        .ok()
+        .flatten();
+        if let Ok(mut guard) = self.banner.write() {
+            *guard = latest;
+        }
+    }
 }
 
 pub struct HtmlTemplate<T>(pub T);

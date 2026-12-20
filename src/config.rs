@@ -6,6 +6,7 @@ pub struct Config {
     pub bind: String,
     pub database_url: String,
     pub media_dir: PathBuf,
+    pub log_dir: PathBuf,
     pub mrv_dist_dir: PathBuf,
     pub cookie_secure: bool,
     pub trust_proxy: bool,
@@ -33,6 +34,7 @@ impl Config {
             media_dir: PathBuf::from(
                 env::var("MEDIA_DIR").unwrap_or_else(|_| "data/media".to_string()),
             ),
+            log_dir: PathBuf::from(env::var("LOG_DIR").unwrap_or_else(|_| "data/logs".to_string())),
             mrv_dist_dir: PathBuf::from(
                 env::var("MRV_DIST_DIR").unwrap_or_else(|_| "../GLM_0.2.0/dist".to_string()),
             ),

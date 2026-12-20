@@ -273,4 +273,15 @@
     cropStage.addEventListener("pointerup", endDrag);
     cropStage.addEventListener("pointercancel", endDrag);
   }
+
+  document.querySelectorAll("[data-dismiss-banner]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = btn.getAttribute("data-dismiss-banner") || "";
+      try {
+        localStorage.setItem("mrv_dismissed_banner", id);
+      } catch (e) {}
+      var el = document.getElementById("site-banner");
+      if (el) el.hidden = true;
+    });
+  });
 })();

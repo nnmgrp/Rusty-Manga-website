@@ -8,9 +8,10 @@ use axum::Form;
 use serde::Deserialize;
 
 use crate::auth::{random_hex, verify_csrf_token, AuthUser, NavContext, OptionalUser};
-use crate::db::{get_registration_mode, set_setting, RegistrationMode};
+use crate::db::{get_registration_mode, get_setting, set_setting, RegistrationMode};
 use crate::media::{self, RawUploadFile};
 use crate::models::{ChapterRow, SeriesRow};
+use crate::routes::news::AnnouncementRow;
 use crate::routes::{AppState, HtmlTemplate};
 use crate::thumbs;
 
@@ -136,6 +137,8 @@ struct AdminTemplate {
     series: Vec<AdminSeriesView>,
     registration_mode: &'static str,
     invites: Vec<InviteRow>,
+    site_about: String,
+    announcements: Vec<AnnouncementRow>,
 }
 
 pub async fn admin_page(
@@ -196,6 +199,8 @@ pub async fn admin_page(
         "status" => "Статус обновлён.".to_string(),
         "deleted" => "Удалено.".to_string(),
         "settings" => "Настройки регистрации обновлены.".to_string(),
+        "about" => "Блок «О сайте» обновлён.".to_string(),
+        "announcement" => "Запись опубликована.".to_string(),
         "invite" if !q.msg.is_empty() => q.msg,
         "invite" => "Инвайт-код создан.".to_string(),
         "invite_revoked" => "Инвайт-код отозван.".to_string(),
@@ -205,6 +210,7 @@ pub async fn admin_page(
     };
 
     let reg_mode = get_registration_mode(&state.pool).await;
+    let site_about = get_setting(&state.pool, "site_about", "").await;
     let invites = sqlx::query_as::<_, InviteRow>(
         "SELECT code, max_uses, uses, note, revoked_at, created_at
          FROM invite_codes
@@ -214,14 +220,25 @@ pub async fn admin_page(
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
+    let announcements = sqlx::query_as::<_, AnnouncementRow>(
+        "SELECT id, kind, title, body, pinned, active, created_at, NULL AS author_name
+         FROM site_announcements
+         ORDER BY pinned DESC, created_at DESC, id DESC
+         LIMIT 50",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
 
     HtmlTemplate(AdminTemplate {
-        nav: NavContext::new("admin", Some(&admin)),
+        nav: NavContext::new("admin", Some(&admin)).with_banner(state.active_banner()),
         notice_ok,
         notice_err: q.err,
         series: series_views,
         registration_mode: reg_mode.as_str(),
         invites,
+        site_about,
+        announcements,
     })
     .into_response()
 }
