@@ -146,4 +146,131 @@
       lbSpinner.hidden = true;
     });
   }
+
+  var avatarInput = document.getElementById("avatar-file-input");
+  var cropPanel = document.getElementById("avatar-crop-panel");
+  var cropStage = document.getElementById("avatar-crop-stage");
+  var cropImg = document.getElementById("avatar-crop-img");
+  var cropZoom = document.getElementById("avatar-crop-zoom");
+  var cropReset = document.getElementById("avatar-crop-reset");
+  var cropXInput = document.getElementById("avatar-crop-x");
+  var cropYInput = document.getElementById("avatar-crop-y");
+  var cropSizeInput = document.getElementById("avatar-crop-size");
+  if (avatarInput && cropPanel && cropStage && cropImg && cropZoom && cropXInput && cropYInput && cropSizeInput) {
+    var objectUrl = null;
+    var natW = 0;
+    var natH = 0;
+    var zoom = 1;
+    var cropX = 0;
+    var cropY = 0;
+    var cropSide = 1;
+    var dragging = false;
+    var dragPtrId = null;
+    var lastClientX = 0;
+    var lastClientY = 0;
+
+    function clampCrop() {
+      var minSide = Math.max(1, Math.min(natW, natH));
+      cropSide = Math.max(1, minSide / zoom);
+      cropX = Math.max(0, Math.min(cropX, Math.max(0, natW - cropSide)));
+      cropY = Math.max(0, Math.min(cropY, Math.max(0, natH - cropSide)));
+    }
+
+    function renderCrop() {
+      if (!natW || !natH) return;
+      clampCrop();
+      var box = cropStage.clientWidth || 220;
+      var scale = box / cropSide;
+      cropImg.style.width = (natW * scale).toFixed(2) + "px";
+      cropImg.style.height = (natH * scale).toFixed(2) + "px";
+      cropImg.style.left = (-cropX * scale).toFixed(2) + "px";
+      cropImg.style.top = (-cropY * scale).toFixed(2) + "px";
+      var minSide = Math.max(1, Math.min(natW, natH));
+      cropXInput.value = (cropX / natW).toFixed(6);
+      cropYInput.value = (cropY / natH).toFixed(6);
+      cropSizeInput.value = (cropSide / minSide).toFixed(6);
+    }
+
+    function resetCrop() {
+      zoom = 1;
+      cropZoom.value = "1";
+      var minSide = Math.max(1, Math.min(natW, natH));
+      cropSide = minSide;
+      cropX = (natW - cropSide) / 2;
+      cropY = (natH - cropSide) / 2;
+      renderCrop();
+    }
+
+    avatarInput.addEventListener("change", function () {
+      var file = avatarInput.files && avatarInput.files[0];
+      if (!file) {
+        cropPanel.hidden = true;
+        cropXInput.value = "";
+        cropYInput.value = "";
+        cropSizeInput.value = "";
+        return;
+      }
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      objectUrl = URL.createObjectURL(file);
+      cropImg.onload = function () {
+        natW = cropImg.naturalWidth || 0;
+        natH = cropImg.naturalHeight || 0;
+        if (natW > 0 && natH > 0) {
+          cropPanel.hidden = false;
+          resetCrop();
+        }
+      };
+      cropImg.src = objectUrl;
+    });
+
+    cropZoom.addEventListener("input", function () {
+      if (!natW || !natH) return;
+      var cx = cropX + cropSide / 2;
+      var cy = cropY + cropSide / 2;
+      zoom = Math.max(1, Math.min(3, parseFloat(cropZoom.value) || 1));
+      var minSide = Math.max(1, Math.min(natW, natH));
+      cropSide = Math.max(1, minSide / zoom);
+      cropX = cx - cropSide / 2;
+      cropY = cy - cropSide / 2;
+      renderCrop();
+    });
+
+    if (cropReset) {
+      cropReset.addEventListener("click", resetCrop);
+    }
+
+    cropStage.addEventListener("pointerdown", function (ev) {
+      if (!natW || !natH || ev.button !== 0) return;
+      dragging = true;
+      dragPtrId = ev.pointerId;
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      cropStage.setPointerCapture(ev.pointerId);
+      ev.preventDefault();
+    });
+
+    cropStage.addEventListener("pointermove", function (ev) {
+      if (!dragging || ev.pointerId !== dragPtrId) return;
+      var box = cropStage.clientWidth || 220;
+      var scale = box / cropSide;
+      var dx = ev.clientX - lastClientX;
+      var dy = ev.clientY - lastClientY;
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      cropX -= dx / scale;
+      cropY -= dy / scale;
+      renderCrop();
+    });
+
+    function endDrag(ev) {
+      if (dragging && (!ev || ev.pointerId === dragPtrId)) {
+        dragging = false;
+        dragPtrId = null;
+      }
+    }
+    cropStage.addEventListener("pointerup", endDrag);
+    cropStage.addEventListener("pointercancel", endDrag);
+  }
 })();

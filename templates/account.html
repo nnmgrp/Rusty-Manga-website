@@ -31,12 +31,28 @@
             {% endif %}
           </div>
           <div class="account-avatar-controls">
-            <form method="post" action="/account/avatar" enctype="multipart/form-data" class="admin-form">
+            <form method="post" action="/account/avatar" enctype="multipart/form-data" class="admin-form" id="avatar-upload-form">
               <input type="hidden" name="_csrf" value="{{ nav.csrf_token }}">
+              <input type="hidden" name="crop_x" id="avatar-crop-x" value="">
+              <input type="hidden" name="crop_y" id="avatar-crop-y" value="">
+              <input type="hidden" name="crop_size" id="avatar-crop-size" value="">
               <label class="field">
-                <span>Загрузить аватар (до 5 МБ, WebP 256×256)</span>
-                <input type="file" name="avatar" accept=".jpg,.jpeg,.png,.webp,.gif" required>
+                <span>Загрузить аватар (до 10 МБ, уменьшится до 512×512 WebP)</span>
+                <input type="file" name="avatar" id="avatar-file-input" accept=".jpg,.jpeg,.png,.webp,.gif" required>
               </label>
+              <div class="avatar-crop-panel" id="avatar-crop-panel" hidden>
+                <div class="avatar-crop-hint">Перетащите картинку и выберите масштаб миниатюры</div>
+                <div class="avatar-crop-stage" id="avatar-crop-stage">
+                  <img id="avatar-crop-img" alt="Предпросмотр миниатюры" draggable="false">
+                </div>
+                <div class="avatar-crop-controls">
+                  <label class="avatar-crop-zoom">
+                    <span>Масштаб</span>
+                    <input type="range" id="avatar-crop-zoom" min="1" max="3" step="0.05" value="1">
+                  </label>
+                  <button type="button" class="text-btn" id="avatar-crop-reset">Сбросить</button>
+                </div>
+              </div>
               <div class="account-avatar-btns">
                 <button type="submit" class="btn-secondary" style="height:34px">Обновить аватар</button>
               </div>

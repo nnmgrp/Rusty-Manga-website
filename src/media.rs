@@ -10,11 +10,22 @@ use sqlx::SqlitePool;
 use zip::ZipArchive;
 
 pub const WEBP_LOSSY_QUALITY: u8 = 90;
-pub const AVATAR_SIZE: u32 = 256;
-pub const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+pub const AVATAR_SIZE: u32 = 512;
+pub const MAX_AVATAR_BYTES: usize = 10 * 1024 * 1024;
 const MAX_AVATAR_DECODE_DIM: u32 = 8_192;
 const MAX_AVATAR_DECODE_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_WEBP_DIM: u32 = 16_383;
+
+/// Нормализованная квадратная область обрезки аватара (доли исходного изображения).
+#[derive(Clone, Copy, Debug)]
+pub struct AvatarCrop {
+    /// Левая граница `x / width` в диапазоне `0.0..=1.0`.
+    pub x: f64,
+    /// Верхняя граница `y / height` в диапазоне `0.0..=1.0`.
+    pub y: f64,
+    /// Доля стороны квадрата от `min(width, height)` в диапазоне `0.1..=1.0`.
+    pub size: f64,
+}
 const MAX_PAGE_DECODE_DIM: u32 = 16_384;
 const MAX_PAGE_DECODE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -161,13 +172,46 @@ fn encode_image_to_lossy_webp(
     Ok(out)
 }
 
-/// Декодирует аватар, обрезает по центру в квадрат, масштабирует до 256×256 и кодирует в lossy WebP.
-pub fn encode_avatar_to_webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
+/// Вычисляет безопасный квадрат обрезки `(x, y, side)` в пикселях исходного изображения.
+pub fn compute_avatar_crop_rect(w: u32, h: u32, crop: Option<AvatarCrop>) -> (u32, u32, u32) {
+    let min_side = w.min(h).max(1);
+    let Some(c) = crop else {
+        let side = min_side;
+        return ((w - side) / 2, (h - side) / 2, side);
+    };
+    let size_frac = if c.size.is_finite() {
+        c.size.clamp(0.1, 1.0)
+    } else {
+        1.0
+    };
+    let side = ((min_side as f64) * size_frac)
+        .round()
+        .clamp(1.0, min_side as f64) as u32;
+    let max_x = w.saturating_sub(side);
+    let max_y = h.saturating_sub(side);
+    let x = if c.x.is_finite() {
+        ((w as f64) * c.x).round().clamp(0.0, max_x as f64) as u32
+    } else {
+        max_x / 2
+    };
+    let y = if c.y.is_finite() {
+        ((h as f64) * c.y).round().clamp(0.0, max_y as f64) as u32
+    } else {
+        max_y / 2
+    };
+    (x, y, side)
+}
+
+/// Декодирует аватар, обрезает по выбранному (или центральному) квадрату, уменьшает до 512×512 без апскейла и кодирует в lossy WebP.
+pub fn encode_avatar_to_webp_with_crop(
+    bytes: &[u8],
+    crop: Option<AvatarCrop>,
+) -> Result<Vec<u8>, String> {
     if bytes.is_empty() {
         return Err("Файл аватара пуст".to_string());
     }
     if bytes.len() > MAX_AVATAR_BYTES {
-        return Err("Аватар слишком большой (максимум 5 МБ)".to_string());
+        return Err("Аватар слишком большой (максимум 10 МБ)".to_string());
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_AVATAR_DECODE_DIM);
@@ -188,21 +232,25 @@ pub fn encode_avatar_to_webp(bytes: &[u8]) -> Result<Vec<u8>, String> {
     if w == 0 || h == 0 {
         return Err("Изображение имеет нулевые размеры".to_string());
     }
-    let side = w.min(h);
-    let x = (w - side) / 2;
-    let y = (h - side) / 2;
+    let (x, y, side) = compute_avatar_crop_rect(w, h, crop);
     let cropped = decoded.crop_imm(x, y, side, side);
-    let prepared = if side != AVATAR_SIZE {
+    let prepared = if side > AVATAR_SIZE {
         cropped.resize_exact(AVATAR_SIZE, AVATAR_SIZE, FilterType::Lanczos3)
     } else {
         cropped
     };
-    encode_image_to_lossy_webp(&prepared, 16 * 1024)
+    encode_image_to_lossy_webp(&prepared, 24 * 1024)
 }
 
 /// Атомарно сохраняет аватар пользователя в `media_dir/avatars/u-{user_id}.webp` и возвращает URL с cache-busting `?v=`.
-pub fn save_user_avatar(media_dir: &Path, user_id: i64, bytes: &[u8]) -> Result<String, String> {
-    let webp = encode_avatar_to_webp(bytes)?;
+/// При `crop = None` (например, при импорте фото из Telegram) выполняется автоматическая центрированная обрезка.
+pub fn save_user_avatar(
+    media_dir: &Path,
+    user_id: i64,
+    bytes: &[u8],
+    crop: Option<AvatarCrop>,
+) -> Result<String, String> {
+    let webp = encode_avatar_to_webp_with_crop(bytes, crop)?;
     let dir = media_dir.join("avatars");
     fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку avatars: {e}"))?;
     let target = dir.join(format!("u-{user_id}.webp"));
@@ -732,26 +780,64 @@ mod tests {
     }
 
     #[test]
-    fn encode_avatar_to_webp_crops_square_256() {
-        let mut img = RgbImage::new(640, 360);
-        for (x, y, p) in img.enumerate_pixels_mut() {
+    fn encode_avatar_to_webp_downscales_and_crops_without_upscale() {
+        // Большая картинка уменьшается до 512×512 (не апскейлится если меньше).
+        let mut big = RgbImage::new(1200, 800);
+        for (x, y, p) in big.enumerate_pixels_mut() {
             *p = image::Rgb([(x % 256) as u8, (y % 256) as u8, 128]);
         }
-        let mut png_bytes = Vec::new();
-        img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
-            .expect("encode test avatar png");
+        let mut big_png = Vec::new();
+        big.write_to(&mut Cursor::new(&mut big_png), ImageFormat::Png)
+            .expect("encode big avatar png");
 
-        let webp = encode_avatar_to_webp(&png_bytes).expect("encode avatar webp");
-        assert_eq!(&webp[0..4], b"RIFF");
-        assert_eq!(&webp[8..12], b"WEBP");
-        let decoded = ImageReader::new(Cursor::new(&webp))
+        let webp_big = encode_avatar_to_webp_with_crop(
+            &big_png,
+            Some(AvatarCrop {
+                x: 0.25,
+                y: 0.1,
+                size: 0.75,
+            }),
+        )
+        .expect("encode cropped big avatar webp");
+        assert_eq!(&webp_big[0..4], b"RIFF");
+        assert_eq!(&webp_big[8..12], b"WEBP");
+        let dec_big = ImageReader::new(Cursor::new(&webp_big))
             .with_guessed_format()
             .unwrap()
             .decode()
-            .expect("decode avatar webp");
+            .expect("decode big avatar webp");
         assert_eq!(
-            (decoded.width(), decoded.height()),
+            (dec_big.width(), dec_big.height()),
             (AVATAR_SIZE, AVATAR_SIZE)
+        );
+
+        // Маленькая картинка не растягивается вверх.
+        let small = RgbImage::new(320, 200);
+        let mut small_png = Vec::new();
+        small
+            .write_to(&mut Cursor::new(&mut small_png), ImageFormat::Png)
+            .expect("encode small avatar png");
+        let webp_small =
+            encode_avatar_to_webp_with_crop(&small_png, None).expect("encode small avatar");
+        let dec_small = ImageReader::new(Cursor::new(&webp_small))
+            .with_guessed_format()
+            .unwrap()
+            .decode()
+            .expect("decode small avatar");
+        assert_eq!((dec_small.width(), dec_small.height()), (200, 200));
+
+        // Проверка границ обрезки с выходом за край.
+        assert_eq!(
+            compute_avatar_crop_rect(
+                1000,
+                500,
+                Some(AvatarCrop {
+                    x: 0.99,
+                    y: -0.5,
+                    size: 0.5,
+                }),
+            ),
+            (750, 0, 250)
         );
     }
 }

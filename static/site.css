@@ -816,6 +816,57 @@ a, button, input, select, textarea, summary, [role="button"] { -webkit-tap-highl
 .account-avatar-row { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .account-avatar-controls { flex: 1 1 220px; min-width: 0; }
 .account-avatar-btns { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.avatar-crop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+.avatar-crop-panel[hidden] { display: none; }
+.avatar-crop-hint { font-size: 12px; color: var(--muted); }
+.avatar-crop-stage {
+  position: relative;
+  width: 220px;
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 2px solid var(--accent);
+  background: var(--page-bg);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  margin: 0 auto;
+}
+.avatar-crop-stage:active { cursor: grabbing; }
+.avatar-crop-stage img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.avatar-crop-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+}
+.avatar-crop-zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.avatar-crop-zoom input[type="range"] { flex: 1 1 auto; accent-color: var(--accent); }
 
 .comment-history-list { display: flex; flex-direction: column; gap: 12px; }
 .comment-history-item {

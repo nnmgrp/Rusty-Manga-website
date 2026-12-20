@@ -367,6 +367,9 @@ pub async fn upload_avatar_submit(
     };
     let mut csrf = String::new();
     let mut file_bytes: Option<Vec<u8>> = None;
+    let mut crop_x: Option<f64> = None;
+    let mut crop_y: Option<f64> = None;
+    let mut crop_size: Option<f64> = None;
 
     while let Ok(Some(field)) = multipart.next_field().await {
         match field.name().unwrap_or("") {
@@ -375,12 +378,27 @@ pub async fn upload_avatar_submit(
                     csrf = text;
                 }
             }
+            "crop_x" => {
+                if let Ok(text) = field.text().await {
+                    crop_x = text.trim().parse::<f64>().ok();
+                }
+            }
+            "crop_y" => {
+                if let Ok(text) = field.text().await {
+                    crop_y = text.trim().parse::<f64>().ok();
+                }
+            }
+            "crop_size" => {
+                if let Ok(text) = field.text().await {
+                    crop_size = text.trim().parse::<f64>().ok();
+                }
+            }
             "avatar" => match field.bytes().await {
                 Ok(data) if !data.is_empty() => {
                     if data.len() > media::MAX_AVATAR_BYTES {
                         return Redirect::to(&format!(
                             "/account?err={}",
-                            url_encode("Аватар слишком большой (максимум 5 МБ)")
+                            url_encode("Аватар слишком большой (максимум 10 МБ)")
                         ))
                         .into_response();
                     }
@@ -410,13 +428,19 @@ pub async fn upload_avatar_submit(
         .into_response();
     };
 
+    let crop = match (crop_x, crop_y, crop_size) {
+        (Some(x), Some(y), Some(size)) => Some(media::AvatarCrop { x, y, size }),
+        _ => None,
+    };
+
     let media_dir = state.media_dir.clone();
     let user_id = user.id;
-    let saved =
-        tokio::task::spawn_blocking(move || media::save_user_avatar(&media_dir, user_id, &bytes))
-            .await
-            .map_err(|e| format!("Сбой задачи обработки аватара: {e}"))
-            .and_then(|r| r);
+    let saved = tokio::task::spawn_blocking(move || {
+        media::save_user_avatar(&media_dir, user_id, &bytes, crop)
+    })
+    .await
+    .map_err(|e| format!("Сбой задачи обработки аватара: {e}"))
+    .and_then(|r| r);
 
     let avatar_url = match saved {
         Ok(url) => url,

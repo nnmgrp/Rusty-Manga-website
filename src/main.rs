@@ -131,7 +131,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/account/avatar",
             post(routes::profile::upload_avatar_submit),
         )
-        .layer(DefaultBodyLimit::max(6 * 1024 * 1024));
+        .layer(DefaultBodyLimit::max(12 * 1024 * 1024));
 
     let comments_routes = Router::new()
         .route(
